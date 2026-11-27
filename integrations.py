@@ -1,0 +1,202 @@
+"""Register public MCP dependencies without replacing existing user entries."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+
+
+CONTEXT7_URL = "https://mcp.context7.com/mcp/oauth"
+MCP_ALIASES = {"context7": ("context7_context7",)}
+
+
+def configure_integrations(home, selected_hosts, install_root, *, host_roots=None):
+    roots = host_roots or {
+        "codex": home / ".codex",
+        "opencode": home / ".config" / "opencode",
+        "antigravity": home / ".gemini" / "config",
+    }
+    report = []
+    graph_command = None
+    if graph := shutil.which("code-review-graph"):
+        graph_command = [graph, "serve"]
+    elif uvx := shutil.which("uvx"):
+        graph_command = [uvx, "code-review-graph", "serve"]
+    for host in selected_hosts:
+        root = roots[host]
+        try:
+            if host == "codex":
+                results = configure_codex(root / "config.toml", graph_command)
+            elif host == "opencode":
+                results = configure_opencode(root, graph_command)
+            else:
+                results = configure_antigravity(root / "mcp_config.json", graph_command)
+            report.extend(f"{host}: {result}" for result in results)
+        except (OSError, ValueError) as error:
+            report.append(f"{host}: public MCP setup deferred ({error})")
+    if not graph_command:
+        report.append("code-review-graph: install code-review-graph or uvx, then rerun this installer")
+    return report
+
+
+def read_config(path):
+    if path.is_symlink():
+        raise ValueError(f"{path.name} is a symlink; add the MCP entries manually")
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def write_config(path, previous, contents):
+    if contents == previous:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = tempfile.NamedTemporaryFile(dir=path.parent, mode="wb", delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(contents)
+        if previous is None:
+            os.link(temporary, path)
+        else:
+            if read_config(path) != previous:
+                raise ValueError(f"{path.name} changed during setup; run the installer again")
+            os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def additions_for(existing, desired):
+    if not isinstance(existing, dict):
+        raise ValueError("existing MCP entries are not in a recognized object")
+    additions = {}
+    results = []
+    for name, definition in desired.items():
+        configured = next((key for key in (name, *MCP_ALIASES.get(name, ())) if key in existing), None)
+        if configured is None:
+            additions[name] = definition
+            results.append(f"{name} MCP registered")
+        elif existing[configured] == definition:
+            results.append(f"{name} MCP already registered")
+        else:
+            results.append(f"{name} MCP uses existing {configured} registration")
+    return additions, results
+
+
+def configure_codex(path, graph_command):
+    previous = read_config(path)
+    contents = (previous or b"").decode("utf-8")
+    config = tomllib.loads(contents)
+    desired = {"context7": {"url": CONTEXT7_URL}}
+    if graph_command:
+        desired["code-review-graph"] = {"command": graph_command[0], "args": graph_command[1:]}
+    additions, results = additions_for(config.get("mcp_servers", {}), desired)
+    if additions:
+        lines = []
+        for name, definition in additions.items():
+            lines.append(f"[mcp_servers.{name}]")
+            lines.extend(f"{key} = {json.dumps(value)}" for key, value in definition.items())
+            lines.append("")
+        updated = (contents + ("\n\n" if contents else "") + "\n".join(lines)).encode("utf-8")
+        tomllib.loads(updated.decode("utf-8"))
+        write_config(path, previous, updated)
+    return results
+
+
+def unique_keys(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("existing JSON has duplicate keys")
+        values[key] = value
+    return values
+
+
+def read_json(path):
+    previous = read_config(path)
+    try:
+        config = json.loads(previous, object_pairs_hook=unique_keys) if previous else {}
+    except json.JSONDecodeError:
+        raise ValueError(f"{path.name} is not plain JSON; add MCP entries using the agent") from None
+    if not isinstance(config, dict):
+        raise ValueError(f"{path.name} must contain a JSON object")
+    return previous, config
+
+
+def update_json(path, previous, config, existing, desired):
+    additions, results = additions_for(existing, desired)
+    if additions:
+        existing.update(additions)
+        write_config(path, previous, (json.dumps(config, indent=2, allow_nan=False) + "\n").encode())
+    return results
+
+
+def configure_antigravity(path, graph_command):
+    previous, config = read_json(path)
+    desired = {"context7": {"serverUrl": CONTEXT7_URL}}
+    if graph_command:
+        desired["code-review-graph"] = {"command": graph_command[0], "args": graph_command[1:]}
+    return update_json(path, previous, config, config.setdefault("mcpServers", {}), desired)
+
+
+def opencode_major():
+    command = shutil.which("opencode")
+    if not command:
+        return 2
+    with tempfile.TemporaryDirectory(prefix="bflow-opencode-") as directory:
+        profile = Path(directory)
+        env = {name: os.environ[name] for name in ("PATH", "SystemRoot", "WINDIR") if name in os.environ}
+        env.update({
+            "HOME": directory,
+            "USERPROFILE": directory,
+            "APPDATA": directory,
+            "LOCALAPPDATA": directory,
+            "XDG_CONFIG_HOME": str(profile / "config"),
+            "XDG_CACHE_HOME": str(profile / "cache"),
+            "XDG_DATA_HOME": str(profile / "data"),
+            "XDG_STATE_HOME": str(profile / "state"),
+            "TMPDIR": directory,
+            "TEMP": directory,
+            "TMP": directory,
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
+        })
+        try:
+            version = subprocess.run(
+                [command, "--version"], check=True, capture_output=True, text=True,
+                cwd=directory, env=env, timeout=5,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return 2
+    match = re.search(r"(?m)^v?(\d+)\.\d+\.\d+", version)
+    if match:
+        return int(match[1])
+    return 2
+
+
+def configure_opencode(root, graph_command):
+    path = root / "opencode.json"
+    jsonc = root / "opencode.jsonc"
+    if jsonc.exists() or jsonc.is_symlink():
+        if path.exists() or path.is_symlink():
+            raise ValueError("both OpenCode config files exist; add MCP entries using the agent")
+        path = jsonc
+    previous, config = read_json(path)
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise ValueError("existing OpenCode MCP configuration is not an object")
+    version = opencode_major()
+    existing = mcp.setdefault("servers", {}) if version >= 2 else mcp
+    if version == 1 and "servers" in mcp:
+        raise ValueError("existing OpenCode config uses the 2.x MCP format")
+    if version >= 2 and any(key in mcp for key in ("context7", "context7_context7", "code-review-graph")):
+        raise ValueError("existing OpenCode config uses the 1.x MCP format")
+    desired = {"context7": {"type": "remote", "url": CONTEXT7_URL}}
+    if graph_command:
+        desired["code-review-graph"] = {"type": "local", "command": graph_command}
+    return update_json(path, previous, config, existing, desired)
