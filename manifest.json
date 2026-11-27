@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "kind": "command",
+      "id": "b-preplan, b-plan, b-plan-review, b-implement, b-test, b-review-refactor",
+      "status": "bundled",
+      "setup": "Use the native B-flow command when available or use the shared runtime's --stage option."
+    },
+    {
+      "kind": "skill",
+      "id": "b-flow",
+      "status": "bundled",
+      "setup": "Activate from the native agent to load the workflow, commands, and adoption brief."
+    },
+    {
+      "kind": "mcp",
+      "id": "code-review-graph",
+      "status": "registered-if-available",
+      "source": "https://github.com/tirth8205/code-review-graph",
+      "setup": "The installer registers an available code-review-graph executable or uvx. If neither is installed, install one and rerun the installer. Initialize a graph in the workspace before using graph checks."
+    },
+    {
+      "kind": "mcp",
+      "id": "context7",
+      "status": "registration-and-oauth",
+      "source": "https://github.com/upstash/context7/blob/master/docs/resources/all-clients.mdx",
+      "setup": "The installer registers the Context7 OAuth endpoint. Review the installation receipt and use the host's OAuth flow. An existing context7 or context7_context7 entry is preserved."
+    },
+    {
+      "kind": "mcp",
+      "id": "stitch",
+      "status": "setup-required",
+      "setup": "Register the Google Stitch MCP server using the provider's instructions and the installer's own Google credentials. Keep credentials in environment variables or the agent's credential store."
+    },
+    {
+      "kind": "mcp",
+      "id": "agentmemory",
+      "status": "setup-required",
+      "setup": "Install the upstream agent-memory MCP and use the user's own memory store. Check memory recall and save against a disposable record."
+    },
+    {
+      "kind": "mcp",
+      "id": "node_repl",
+      "status": "host-provided",
+      "setup": "Use the agent's Node REPL integration when exposed. The generic shell equivalent is the locally installed node command."
+    },
+    {
+      "kind": "mcp",
+      "id": "CodeScene",
+      "status": "setup-required",
+      "setup": "Use your own CodeScene integration for codehealth-mcp when available. Fall back to code review and repository tests."
+    },
+    {
+      "kind": "plugin",
+      "id": "coderabbit",
+      "status": "setup-required",
+      "source": "https://github.com/coderabbitai/skills/blob/main/DISTRIBUTION_CHANNELS.md",
+      "setup": "Install the official CodeRabbit CLI or native plugin, then sign in. It supplies code-review and autofix where supported."
+    },
+    {
+      "kind": "plugin",
+      "id": "context7",
+      "status": "setup-required",
+      "setup": "Install the provider's native plugin from a trusted catalog, or configure its MCP server directly."
+    },
+    {
+      "kind": "plugin",
+      "id": "egm",
+      "status": "setup-required",
+      "source": "https://github.com/google/elephant-goldfish-model/blob/main/docs/harnesses.md",
+      "setup": "Install official EGM skills using the host instructions. Review any BuildMate-specific extensions from an authorized copy separately. Use the stage's design and review instructions as the fallback."
+    },
+    {
+      "kind": "plugin",
+      "id": "gravitas-native",
+      "status": "setup-required",
+      "setup": "Install the Gravitas runtime and the native adapter from their authorized upstream package. Run gravitas doctor before enabling its full hook suite."
+    },
+    {
+      "kind": "plugin",
+      "id": "ponytail",
+      "status": "setup-required",
+      "setup": "Use @dietrichgebert/ponytail as the OpenCode plugin package where available. On other hosts, install Ponytail from its authorized marketplace or use the stage's minimal implementation guidance."
+    },
+    {
+      "kind": "plugin",
+      "id": "browser, codex-app-tools, computer-use, unified-computer-use, visualize",
+      "hosts": ["codex"],
+      "status": "host-provided",
+      "setup": "Use these Codex-bundled plugins from the Codex catalog or enable equivalent capabilities separately on another agent."
+    },
+    {
+      "kind": "plugin",
+      "id": "documents, pdf, presentations, spreadsheets, template-creator",
+      "hosts": ["codex"],
+      "status": "host-provided",
+      "setup": "Enable these OpenAI Primary Runtime plugins through the Codex catalog when available to the account."
+    },
+    {
+      "kind": "tool",
+      "id": "graphify",
+      "status": "setup-required",
+      "setup": "Install the upstream graphify CLI and initialize its workspace graph. Treat it as an alternative to the graph MCP for stage navigation."
+    },
+    {
+      "kind": "tool",
+      "id": "openspec",
+      "status": "setup-required",
+      "setup": "Install the upstream OpenSpec CLI when the workspace uses OpenSpec proposals and archival."
+    },
+    {
+      "kind": "tool",
+      "id": "rtk",
+      "status": "setup-required",
+      "setup": "Install the upstream RTK CLI when you want shell output compaction. Adopt its native hook using that tool's documented setup."
+    },
+    {
+      "kind": "tool",
+      "id": "betterleaks",
+      "status": "setup-required",
+      "setup": "Install Betterleaks if you use staged secret checks. Validate it using a disposable staged fixture before adopting a commit hook."
+    },
+    {
+      "kind": "tool",
+      "id": "gh",
+      "status": "setup-required",
+      "setup": "Install and authenticate GitHub CLI if the workspace uses GitHub issue, PR, or review commands."
+    },
+    {
+      "kind": "tool",
+      "id": "gstack-qa",
+      "status": "setup-required",
+      "setup": "Install the authorized gstack QA skills when browser or coverage review needs them. Record the stage's fallback when unavailable."
+    },
+    {
+      "kind": "command",
+      "id": "opsx-apply, opsx-archive, opsx-explore, opsx-propose, opsx-sync, opsx-update",
+      "status": "setup-required",
+      "setup": "These OpenSpec commands come from OpenSpec's native agent integration. Generate them using the official OpenSpec installer for the selected host and workspace."
+    },
+    {
+      "kind": "command",
+      "id": "Codex user custom prompts",
+      "hosts": ["codex"],
+      "status": "inventory-only",
+      "setup": "There were no user-level custom prompt files in the audited Codex setup. This distribution supplies the six B-flow stage commands."
+    },
+    {
+      "kind": "hook",
+      "id": "b-flow",
+      "status": "bundled",
+      "setup": "Load the host's global hook or plugin and check that an explicit stage prompt injects the corresponding workflow brief."
+    },
+    {
+      "kind": "hook",
+      "id": "workspace-graph-search",
+      "status": "bundled",
+      "setup": "The native guard uses workspace graph markers to decide when to enforce graph-first search. Verify a working graph tool in any workspace where you use the guard."
+    },
+    {
+      "kind": "hook",
+      "id": "git-commit-guard",
+      "status": "bundled",
+      "setup": "Review native commit gating and test it with a disposable Git repository. Enable staged secret scanning through Betterleaks if needed."
+    },
+    {
+      "kind": "hook",
+      "id": "agent-memory",
+      "status": "adaptation-required",
+      "setup": "Enable memory guidance for the host after its recall and save tools are available. Use per-user storage."
+    },
+    {
+      "kind": "hook",
+      "id": "model-routing",
+      "status": "adaptation-required",
+      "setup": "Translate model and subagent assignments to roles offered by the installed agent. Confirm local model names and versions with the agent."
+    },
+    {
+      "kind": "hook",
+      "id": "gravitas",
+      "status": "adaptation-required",
+      "setup": "Use the authorized native Gravitas plugin. Test supported pre-tool, post-tool and stop events independently."
+    }
+  ]
+}
