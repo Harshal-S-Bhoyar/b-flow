@@ -4,17 +4,44 @@ B-flow is a six-stage development workflow for OpenCode, Antigravity, and Codex.
 
 ## Install
 
-Use Python 3.11 or newer. Run this from the root of a standalone checkout of this folder:
+### 1. Check prerequisites
+
+Install Git, Python 3.11 or newer, and the AI agent you want to use: Codex, OpenCode, or Antigravity. Check Git and Python in a terminal:
 
 ```sh
+git --version
+python3 --version
+```
+
+Use a Python 3.11+ executable for the commands below. The installer uses Python's standard library, so there is no `pip install` step for B-flow. This installation has been tested on macOS. Linux and Windows host integration has not yet been verified.
+
+### 2. Clone and install
+
+```sh
+git clone https://github.com/Harshal-S-Bhoyar/b-flow.git
+cd b-flow
 python3 install.py
 ```
 
-To select a subset of hosts, repeat `--host`, for example `python3 install.py --host codex --host opencode`.
+The final command installs B-flow for the current user and configures all three supported agents. To configure selected agents, replace the final command with one or more `--host` options:
 
-When this folder is hosted as its own Git repository, set `BFLOW_REPO` to its URL and run `git clone "$BFLOW_REPO" bflow-framework && python3 bflow-framework/install.py` to clone and install together.
+```sh
+python3 install.py --host codex --host opencode
+```
 
-Reopen the agents so they reload their user settings. Review and trust the new Codex hook definitions in **Settings → Hooks** or `/hooks` when prompted. Check the installation output for existing configuration entries and integrations that need setup.
+Available host names are `codex`, `opencode`, and `antigravity`. The installer prints the runtime location, registration results, and any existing entries it preserved.
+
+### 3. Restart and complete setup
+
+Restart the agents so they reload their configuration. In Codex, review and trust the B-flow hooks in **Settings → Hooks** or `/hooks` when prompted. Follow any trust or authentication prompts in your agent. Run the handoff command printed by the installer to review integration setup. Context7 uses OAuth. Stitch, CodeRabbit, AgentMemory, and other services may require separate installations or accounts; see [the component inventory](manifest.json).
+
+### Install with an AI agent
+
+Give Codex, OpenCode, or Antigravity a prompt like this, replacing the host name if needed:
+
+> Clone `https://github.com/Harshal-S-Bhoyar/b-flow.git`, check that Python 3.11 or newer is available, and run `python3 install.py --host codex` from the cloned directory. Run the handoff command printed by the installer, report any integrations that need my authentication or setup, and tell me how to review the hooks.
+
+Ask the agent to omit `--host codex` to configure all three hosts. Review the installer's output and complete any account or trust prompts in the agent.
 
 | Agent | User configuration |
 | --- | --- |
