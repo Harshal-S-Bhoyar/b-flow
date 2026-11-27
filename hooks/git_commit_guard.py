@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""
+PreToolUse Hook: Git Commit Permission Guard
+Prevents AI agents from committing implicitly.
+Always prompts the user for explicit confirmation before any git commit is executed.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
+# .agents/hooks -> .agents -> repo root
+REPO_ROOT = os.path.dirname(os.path.dirname(HOOK_DIR))
+
+SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "\n"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+GIT_VALUE_OPTIONS = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace",
+    "--exec-path", "--config-env", "--super-prefix",
+}
+UNPARSABLE_COMMIT = re.compile(r"\bgit\b[\s\S]*\bcommit(?!-graph)\b", re.IGNORECASE)
+EMBEDDED_SUBSTITUTION = re.compile(r"\$\((.*?)\)|`([^`]+)`", re.DOTALL)
+
+
+def _token_has_substitution_commit(token):
+    for match in EMBEDDED_SUBSTITUTION.finditer(token):
+        subcmd = match.group(1) if match.group(1) is not None else match.group(2)
+        if _command_has_commit(subcmd):
+            return True
+    return False
+
+
+def _is_commit_subcommand(token):
+    token = token.lower()
+    return token == "commit" or (token.startswith("commit-") and token != "commit-graph")
+
+
+def _split(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
+    lexer.whitespace_split = True
+    # Shell comments start only at a word boundary; '#' inside a word is literal.
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def _command_has_commit(command):
+    # A backslash-newline is a line continuation, not a token boundary.
+    command = re.sub(r"\\\r?\n", " ", command)
+    try:
+        tokens = _split(command)
+    except ValueError:
+        # Unparsable quoting: fail closed when commit intent is visible.
+        return bool(UNPARSABLE_COMMIT.search(command))
+    return _tokens_have_commit(tokens)
+
+
+def _tokens_have_commit(tokens):
+    i = 0
+    while i < len(tokens):
+        if _token_has_substitution_commit(tokens[i]):
+            return True
+
+        base = os.path.basename(tokens[i].replace("\\", "/")).lower()
+
+        if base == "env":
+            rest = tokens[i + 1:]
+            for j, option in enumerate(rest):
+                if option in {"-S", "--split-string"} and j + 1 < len(rest):
+                    if _command_has_commit(rest[j + 1]):
+                        return True
+                elif option.startswith("--split-string=") and _command_has_commit(option.split("=", 1)[1]):
+                    return True
+                elif option.startswith("-S") and len(option) > 2 and _command_has_commit(option[2:]):
+                    return True
+
+        if base in SHELLS or base == "eval":
+            rest = tokens[i + 1:]
+            for j, option in enumerate(rest):
+                is_shell_c = base != "eval" and option.startswith("-") and option.endswith("c")
+                if is_shell_c and j + 1 < len(rest) and _command_has_commit(rest[j + 1]):
+                    return True
+            if base == "eval" and rest and _command_has_commit(rest[0]):
+                return True
+            i += 1
+            continue
+
+        if base in {"git", "git.exe"}:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                argument = tokens[j]
+                if argument.startswith("-"):
+                    j += 2 if argument in GIT_VALUE_OPTIONS else 1
+                    continue
+                if _is_commit_subcommand(argument):
+                    return True
+                break
+            i = max(j, i + 1)
+            continue
+
+        i += 1
+    return False
+
+
+def inspect_command(command_str):
+    if not command_str or not isinstance(command_str, str):
+        return False
+    return _command_has_commit(command_str)
+
+
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _shapes_valid(payload):
+    if not isinstance(payload, dict):
+        return False
+    for key in ("toolCall", "tool_input"):
+        value = payload.get(key)
+        if value is not None and not isinstance(value, dict):
+            return False
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        args = tool_call.get("args")
+        if args is not None and not isinstance(args, dict):
+            return False
+    return True
+
+
+def _tool_name(payload):
+    tool_call = _as_dict(payload.get("toolCall"))
+    return str(
+        payload.get("toolName")
+        or payload.get("tool_name")
+        or tool_call.get("name")
+        or tool_call.get("toolName")
+        or ""
+    )
+
+
+def _command_candidates(payload):
+    tool_call = _as_dict(payload.get("toolCall"))
+    args = _as_dict(tool_call.get("args"))
+    tool_input = _as_dict(payload.get("tool_input"))
+
+    candidates = [
+        tool_input.get("command"),
+        args.get("CommandLine"),
+        args.get("command"),
+    ]
+
+    # Antigravity persistent shells: manage_task(action=send_input, Input="<shell text>").
+    action = str(args.get("Action") or args.get("action") or "").lower()
+    if action == "send_input":
+        candidates.extend([args.get("Input"), args.get("input")])
+
+    if "send_command_input" in _tool_name(payload).lower():
+        candidates.extend(value for value in args.values() if isinstance(value, str))
+
+    return [c for c in candidates if isinstance(c, str) and c]
+
+
+def scan_staged_for_secrets(cwd=None):
+    """
+    Scans git staged changes for sensitive credentials and secrets using betterleaks.
+    Returns a tuple (outcome: str, report: str) where outcome is one of:
+      - "leak": secrets were detected
+      - "passed": scanner ran cleanly and found no secrets
+      - "skipped": betterleaks binary is not installed or not in PATH
+      - "error": scanner execution failed or timed out
+    """
+    if os.environ.get("BETTERLEAKS_TEST_MODE") == "1":
+        override_findings = os.environ.get("BETTERLEAKS_MOCK_FINDINGS")
+        if override_findings is not None:
+            if override_findings.strip():
+                return "leak", override_findings
+            return "passed", "no leaks found"
+
+        override_outcome = os.environ.get("BETTERLEAKS_MOCK_OUTCOME")
+        if override_outcome in {"skipped", "error", "passed", "leak"}:
+            default_details = "no leaks found" if override_outcome == "passed" else f"betterleaks {override_outcome}"
+            return override_outcome, os.environ.get("BETTERLEAKS_MOCK_DETAILS", default_details)
+
+    betterleaks_bin = shutil.which("betterleaks")
+    if not betterleaks_bin:
+        candidate = os.path.expanduser("~/.local/bin/betterleaks")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            betterleaks_bin = candidate
+
+    if not betterleaks_bin:
+        return "skipped", "betterleaks not installed or not in PATH"
+
+    target_dir = cwd or REPO_ROOT
+    try:
+        proc = subprocess.run(
+            [betterleaks_bin, "git", "--staged", "--no-banner", "--no-color", "--verbose", "--legacy-print", "--redact=100"],
+            cwd=target_dir,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            details = (proc.stdout or proc.stderr or "").strip()
+            if proc.returncode == 1:
+                return "leak", details or "secrets detected"
+            return "error", details or f"scanner failed with exit code {proc.returncode}"
+        return "passed", "no leaks found"
+    except Exception as exc:
+        return "error", f"betterleaks scan error: {exc}"
+
+
+def main():
+    try:
+        raw_input = sys.stdin.read()
+        if not raw_input.strip():
+            print(json.dumps({"decision": "allow"}))
+            return
+        payload = json.loads(raw_input)
+    except Exception:
+        print(json.dumps({
+            "decision": "force_ask",
+            "reason": "⚠️ GIT GUARD ERROR: Hook failed to parse payload; failing closed to prevent unauthorized commits."
+        }))
+        return
+
+    is_claude = isinstance(payload, dict) and "tool_input" in payload
+
+    try:
+        if _shapes_valid(payload):
+            blocked = any(inspect_command(command) for command in _command_candidates(payload))
+        else:
+            blocked = True
+    except Exception:
+        # A guard that cannot inspect must ask, never silently allow.
+        blocked = True
+
+    if blocked:
+        # Pre-flight security scan: Check staged files for secrets with betterleaks
+        outcome, leak_details = scan_staged_for_secrets(REPO_ROOT)
+        if outcome == "leak":
+            leak_reason = (
+                "🚨 SECRET LEAK DETECTED BY BETTERLEAKS: Staged changes contain sensitive credentials or secrets.\n"
+                "Commit aborted to protect against credential leakage.\n\n"
+                f"Findings:\n{leak_details}\n\n"
+                "Action Required: Unstage or remove secrets (e.g. via 'git restore --staged <file>') before committing."
+            )
+            if is_claude:
+                sys.stderr.write(f"{leak_reason}\n")
+                sys.exit(2)
+
+            print(json.dumps({
+                "decision": "deny",
+                "reason": leak_reason
+            }))
+            return
+
+        if outcome == "passed":
+            scan_status = "Secrets scan passed: No secrets detected in staged changes by betterleaks."
+        elif outcome == "skipped":
+            scan_status = f"Secrets scan SKIPPED: {leak_details}."
+        else:
+            scan_status = f"Secrets scan FAILED: {leak_details}."
+
+        reason = (
+            "⚠️ GIT COMMIT CONFIRMATION REQUIRED: "
+            "AI agent is attempting to execute a git commit. "
+            "Implicit commits are blocked. "
+            f"{scan_status} "
+            "Please verify the staged changes and confirm if you want to proceed."
+        )
+
+        # If invoked in Claude Code hook runner
+        if is_claude:
+            sys.stderr.write(f"{reason}\n")
+            sys.exit(2)
+
+        # Antigravity hook runner: force_ask prompts the user directly in the UI
+        print(json.dumps({
+            "decision": "force_ask",
+            "reason": reason
+        }))
+        return
+
+    print(json.dumps({"decision": "allow"}))
+
+
+if __name__ == "__main__":
+    main()
