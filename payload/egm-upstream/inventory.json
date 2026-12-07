@@ -1,0 +1,18 @@
+{
+  "source": "https://github.com/google/elephant-goldfish-model.git",
+  "revision": "76a453e766cc4c1db443304fce8d93254bb95dbd",
+  "license": "Apache-2.0",
+  "agents": {
+    "egm-synthesizer": "synthesizer",
+    "egm-design": "design_critic",
+    "egm-style": "style",
+    "egm-structural": "structural",
+    "egm-zoom-out": "zoom_out",
+    "egm-comprehension": "comprehension"
+  },
+  "resources": [
+    "upstream/agents",
+    "upstream/resources/document_standards"
+  ],
+  "notice": "Role files are unmodified upstream copies. Their referenced upstream resource paths must be made available to the invoking host."
+}
