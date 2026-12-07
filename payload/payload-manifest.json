@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "id": "autofix",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "baseline-ui",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "code-review",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "codehealth-mcp",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "conventional-commit-review",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "delivery-gate",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "design-an-interface",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "e2e-testing",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "egm-brainstorm",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "egm-draft",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "egm-review",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "egm-review-loop",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "git-guardrails",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "graphify",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "gravitas",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "grill-me",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "gstack-qa",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "gstack-test-audit",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "improve-codebase-architecture",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "improve-ui",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "openspec-archive-change",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "ponytail",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "tdd",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "to-issues",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "unlazy",
+      "status": "bundled",
+      "license": "license-in-payload"
+    },
+    {
+      "id": "unslop",
+      "status": "bundled",
+      "license": "unverified"
+    }
+  ],
+  "agents": [
+    {
+      "id": "build-error-resolver",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "code-architect",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "code-reviewer",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "csharp-reviewer",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "database-reviewer",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "egm-comprehension",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "egm-design",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "egm-structural",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "egm-style",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "egm-synthesizer",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "egm-zoom-out",
+      "status": "bundled",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "planner",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "pr-test-analyzer",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "refactor-cleaner",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "security-reviewer",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "silent-failure-hunter",
+      "status": "bundled",
+      "license": "unverified"
+    },
+    {
+      "id": "tdd-guide",
+      "status": "bundled",
+      "license": "unverified"
+    }
+  ]
+}
