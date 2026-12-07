@@ -11,7 +11,10 @@ from pathlib import Path
 
 
 CONTEXT7_URL = "https://mcp.context7.com/mcp/oauth"
-MCP_ALIASES = {"context7": ("context7_context7",)}
+MCP_ALIASES = {
+    "context7": ("context7_context7",),
+    "code-review-graph": ("code_review_graph",),
+}
 
 
 def configure_integrations(home, selected_hosts, install_root, *, host_roots=None):
@@ -71,20 +74,23 @@ def write_config(path, previous, contents):
         temporary.unlink(missing_ok=True)
 
 
-def additions_for(existing, desired):
+def additions_for(existing, desired, extra_existing=None):
     if not isinstance(existing, dict):
         raise ValueError("existing MCP entries are not in a recognized object")
     additions = {}
     results = []
     for name, definition in desired.items():
-        configured = next((key for key in (name, *MCP_ALIASES.get(name, ())) if key in existing), None)
+        candidates = (name, *MCP_ALIASES.get(name, ()))
+        configured = next((key for key in candidates if key in existing), None)
+        if configured is None and isinstance(extra_existing, dict):
+            configured = next((key for key in candidates if key in extra_existing), None)
         if configured is None:
             additions[name] = definition
             results.append(f"{name} MCP registered")
-        elif existing[configured] == definition:
-            results.append(f"{name} MCP already registered")
+        elif configured in existing and existing[configured] == definition:
+            results.append(f"{name} MCP already registered; skipped")
         else:
-            results.append(f"{name} MCP uses existing {configured} registration")
+            results.append(f"{name} MCP uses existing {configured} registration; skipped")
     return additions, results
 
 
@@ -128,8 +134,8 @@ def read_json(path):
     return previous, config
 
 
-def update_json(path, previous, config, existing, desired):
-    additions, results = additions_for(existing, desired)
+def update_json(path, previous, config, existing, desired, extra_existing=None):
+    additions, results = additions_for(existing, desired, extra_existing=extra_existing)
     if additions:
         existing.update(additions)
         write_config(path, previous, (json.dumps(config, indent=2, allow_nan=False) + "\n").encode())
@@ -191,12 +197,18 @@ def configure_opencode(root, graph_command):
     if not isinstance(mcp, dict):
         raise ValueError("existing OpenCode MCP configuration is not an object")
     version = opencode_major()
-    existing = mcp.setdefault("servers", {}) if version >= 2 else mcp
-    if version == 1 and "servers" in mcp:
-        raise ValueError("existing OpenCode config uses the 2.x MCP format")
-    if version >= 2 and any(key in mcp for key in ("context7", "context7_context7", "code-review-graph")):
-        raise ValueError("existing OpenCode config uses the 1.x MCP format")
     desired = {"context7": {"type": "remote", "url": CONTEXT7_URL}}
     if graph_command:
         desired["code-review-graph"] = {"type": "local", "command": graph_command}
-    return update_json(path, previous, config, existing, desired)
+    if version >= 2:
+        servers = mcp["servers"] if "servers" in mcp else {}
+        if not isinstance(servers, dict):
+            raise ValueError("existing OpenCode MCP servers configuration is not an object")
+        additions, results = additions_for(servers, desired, extra_existing=mcp)
+        if additions:
+            target = mcp.setdefault("servers", {})
+            target.update(additions)
+            write_config(path, previous, (json.dumps(config, indent=2, allow_nan=False) + "\n").encode())
+        return results
+    extra = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else None
+    return update_json(path, previous, config, mcp, desired, extra_existing=extra)

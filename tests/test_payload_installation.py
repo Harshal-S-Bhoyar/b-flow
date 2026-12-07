@@ -69,14 +69,69 @@ class PayloadInstallationTests(unittest.TestCase):
         self.assertFalse((self.home / '.gemini/config').exists())
         self.assertFalse((self.home / '.codex').exists())
 
-    def test_conflict_is_preserved_without_partial_install(self):
-        path = self.home / '.agents/skills/grill-me/SKILL.md'
-        path.parent.mkdir(parents=True)
-        path.write_text('local customized skill')
+    def test_existing_skill_is_skipped_completely_while_others_install(self):
+        skill_dir = self.home / '.agents/skills/tdd'
+        skill_dir.mkdir(parents=True)
+        (skill_dir / 'SKILL.md').write_text('local customized skill')
         result = self.run_install('codex')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(path.read_text(), 'local customized skill')
-        self.assertFalse((self.home / '.local/share/bflow-framework/runtime/bflow_hook.py').exists())
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual([p.name for p in skill_dir.rglob('*')], ['SKILL.md'])
+        self.assertEqual((skill_dir / 'SKILL.md').read_text(), 'local customized skill')
+        self.assertIn('skill tdd: skipped existing', result.stdout)
+        self.assertTrue((self.home / '.agents/skills/grill-me/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/b-flow/SKILL.md').is_file())
+        self.assertTrue((self.home / '.local/share/bflow-framework/runtime/bflow_hook.py').is_file())
+
+    def test_existing_bflow_and_host_skills_are_skipped_on_initial_and_repeat_install(self):
+        bflow_skill = self.home / '.gemini/config/skills/b-flow/SKILL.md'
+        tdd_skill = self.home / '.gemini/config/skills/tdd/SKILL.md'
+        bflow_skill.parent.mkdir(parents=True)
+        tdd_skill.parent.mkdir(parents=True)
+        bflow_skill.write_text('custom bflow skill')
+        tdd_skill.write_text('custom tdd skill')
+
+        first = self.run_install('antigravity')
+        self.assertEqual(first.returncode, 0, first.stderr + first.stdout)
+        self.assertEqual(bflow_skill.read_text(), 'custom bflow skill')
+        self.assertEqual([p.name for p in tdd_skill.parent.rglob('*')], ['SKILL.md'])
+        self.assertEqual(tdd_skill.read_text(), 'custom tdd skill')
+        self.assertTrue((self.home / '.agents/skills/b-flow/SKILL.md').is_file())
+        self.assertTrue((self.home / '.gemini/config/skills/grill-me/SKILL.md').is_file())
+
+        second = self.run_install('antigravity')
+        self.assertEqual(second.returncode, 0, second.stderr + second.stdout)
+        self.assertEqual(bflow_skill.read_text(), 'custom bflow skill')
+        self.assertEqual([p.name for p in tdd_skill.parent.rglob('*')], ['SKILL.md'])
+        self.assertEqual(tdd_skill.read_text(), 'custom tdd skill')
+
+    def test_managed_skill_edge_cases_directory_unreadable_file_and_pycache(self):
+        first = self.run_install('codex')
+        self.assertEqual(first.returncode, 0, first.stderr + first.stdout)
+
+        # Managed file replaced by directory -> skip that skill without failing
+        replaced = self.home / '.agents/skills/tdd/mocking.md'
+        replaced.unlink()
+        replaced.mkdir()
+
+        # Unreadable untracked file inside managed skill -> skip without reading/failing
+        custom = self.home / '.agents/skills/grill-me/secret.md'
+        custom.write_text('custom secret')
+        custom.chmod(0o000)
+        self.addCleanup(lambda: custom.exists() and custom.chmod(0o600))
+
+        # Generated __pycache__ inside managed skill -> ignored so skill still updates
+        pyc = self.home / '.agents/skills/ponytail/__pycache__/helper.cpython-312.pyc'
+        pyc.parent.mkdir()
+        pyc.write_bytes(b'compiled')
+        ponytail_skill = self.home / '.agents/skills/ponytail/SKILL.md'
+        ponytail_skill.unlink()
+
+        second = self.run_install('codex')
+        self.assertEqual(second.returncode, 0, second.stderr + second.stdout)
+        self.assertTrue(replaced.is_dir())
+        self.assertIn('skill tdd: skipped existing', second.stdout)
+        self.assertIn('skill grill-me: skipped existing', second.stdout)
+        self.assertTrue(ponytail_skill.is_file())
 
     def test_opencode_agent_metadata_preserves_restrictions(self):
         result = self.run_install('opencode')
