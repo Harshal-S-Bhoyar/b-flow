@@ -32,6 +32,7 @@ class GlobalInstallTests(unittest.TestCase):
         self.other_workspace.mkdir()
         self.package = self.root / "independent-copy"
         shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.package / 'gstack_runtime.py').write_text("from pathlib import Path\ndef install(home, hosts): return home / 'fake-gstack'\ndef ensure_browser(home): pass\n")
         self.installed = self.home / ".local" / "share" / "bflow-framework"
         self.env = dict(os.environ)
         self.env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"))
@@ -321,6 +322,27 @@ class GlobalInstallTests(unittest.TestCase):
             self.assertIn(component["setup"], handoff)
         for stage, _ in STAGES:
             self.assertIn(f"- {stage}: skills=", handoff)
+
+
+    def test_gstack_failure_leaves_host_configuration_unmodified(self):
+        (self.package / 'gstack_runtime.py').write_text("def install(home, hosts): raise ValueError('simulated gstack failure')\n")
+        result = self.install('--host', 'codex', check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('simulated gstack failure', result.stderr)
+        self.assertFalse((self.home / '.codex').exists())
+        self.assertFalse(self.installed.exists())
+
+    def test_gstack_only_does_not_register_hosts(self):
+        result = self.install('--gstack-only', '--host', 'codex')
+        self.assertIn('gstack runtime:', result.stdout)
+        self.assertFalse((self.home / '.codex').exists())
+        self.assertFalse(self.installed.exists())
+
+    def test_gstack_browser_runs_without_registering_hosts(self):
+        result = self.install('--gstack-browser')
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse((self.home / '.codex').exists())
+        self.assertFalse(self.installed.exists())
 
 
 if __name__ == "__main__":
