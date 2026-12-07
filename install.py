@@ -49,6 +49,50 @@ def reject_symlinks(path, base):
             raise ValueError(f"Refusing symlink in installation path: {parent}")
 
 
+def is_managed_file(path, old_external):
+    if path.is_symlink() or not path.is_file():
+        return False
+    expected = old_external.get(str(path))
+    if expected is None:
+        return False
+    return expected == hash_bytes(path.read_bytes())
+
+
+def skill_already_exists(skill_dir, old_external):
+    """Return True if a skill directory exists with non-B-flow or user-modified content."""
+    if skill_dir.is_symlink():
+        return True
+    if not skill_dir.exists():
+        return False
+    if not skill_dir.is_dir():
+        return True
+    prefix = str(skill_dir) + os.sep
+    had_managed = any(key.startswith(prefix) for key in old_external)
+    if not had_managed:
+        return True
+    for entry in skill_dir.rglob("*"):
+        if entry.is_symlink():
+            return True
+        if "__pycache__" in entry.relative_to(skill_dir).parts:
+            continue
+        if entry.is_dir():
+            if str(entry) in old_external:
+                return True
+            continue
+        if entry.is_file() and entry.name != ".DS_Store" and not is_managed_file(entry, old_external):
+            return True
+    return False
+
+
+def plugin_already_exists(plugin_path, old_external):
+    """Return True if a plugin file exists and is not an unmodified B-flow file."""
+    if plugin_path.is_symlink():
+        return True
+    if not plugin_path.exists():
+        return False
+    return not is_managed_file(plugin_path, old_external)
+
+
 def opencode_agent(source):
     original = source.read_text(encoding="utf-8")
     parts = original.split("---", 2)
@@ -118,14 +162,26 @@ def install(home, selected_hosts, host_roots):
              f"`{python} {shlex.quote(str(runtime))} --handoff` shows integration setup.\n"
              f"`{python} {shlex.quote(str(runtime))} --stage <stage> --workspace <project>` activates a stage.\n"
              f"`{python} {shlex.quote(str(runtime))} --status --workspace <project>` shows progress.\n")
-    skill_path = home / ".agents/skills/b-flow/SKILL.md"
-    external = {skill_path: skill.encode()}
+    external = {}
     obsolete = []
+    skipped = []
+    skill_destinations = [home / ".agents/skills"]
     if "antigravity" in selected_hosts:
-        external[host_roots["antigravity"] / "skills/b-flow/SKILL.md"] = skill.encode()
+        skill_destinations.append(host_roots["antigravity"] / "skills")
     if "opencode" in selected_hosts:
-        reject_symlinks(host_roots["opencode"] / "plugins/bflow-framework.ts", home if host_roots["opencode"].is_relative_to(home) else host_roots["opencode"])
-        external[host_roots["opencode"] / "skills/b-flow/SKILL.md"] = skill.encode()
+        skill_destinations.append(host_roots["opencode"] / "skills")
+    for destination in skill_destinations:
+        boundary = home if destination.is_relative_to(home) else next(root for root in host_roots.values() if destination.is_relative_to(root))
+        reject_symlinks(destination, boundary)
+        skill_dir = destination / "b-flow"
+        if skill_already_exists(skill_dir, old_external):
+            skipped.append(f"skill b-flow: skipped existing at {skill_dir}")
+        else:
+            external[skill_dir / "SKILL.md"] = skill.encode()
+    if "opencode" in selected_hosts:
+        opencode_root = host_roots["opencode"]
+        opencode_boundary = home if opencode_root.is_relative_to(home) else opencode_root
+        reject_symlinks(opencode_root / "plugins", opencode_boundary)
         try:
             from integrations import opencode_major
             major = opencode_major()
@@ -134,15 +190,16 @@ def install(home, selected_hosts, host_roots):
         version = "v1" if major == 1 else "v2"
         template = "opencode.mjs" if version == "v1" else "opencode-v2.ts"
         suffix = "mjs" if version == "v1" else "ts"
-        plugin = (SOURCE / "adapters" / template).read_text(encoding="utf-8")
-        plugin = plugin.replace("__BFLOW_RUNTIME__", json.dumps(str(runtime))).replace("__BFLOW_PYTHON__", json.dumps(sys.executable))
-        external[host_roots["opencode"] / f"plugins/bflow-framework.{suffix}"] = plugin.encode()
+        plugin_path = opencode_root / f"plugins/bflow-framework.{suffix}"
+        if plugin_already_exists(plugin_path, old_external):
+            skipped.append(f"plugin bflow-framework.{suffix}: skipped existing at {plugin_path}")
+        else:
+            plugin = (SOURCE / "adapters" / template).read_text(encoding="utf-8")
+            plugin = plugin.replace("__BFLOW_RUNTIME__", json.dumps(str(runtime))).replace("__BFLOW_PYTHON__", json.dumps(sys.executable))
+            external[plugin_path] = plugin.encode()
         old_suffix = "ts" if suffix == "mjs" else "mjs"
-        old_plugin = host_roots["opencode"] / f"plugins/bflow-framework.{old_suffix}"
-        reject_symlinks(old_plugin, home if old_plugin.is_relative_to(home) else host_roots["opencode"])
-        if old_plugin.exists():
-            if old_external.get(str(old_plugin)) != hash_bytes(old_plugin.read_bytes()):
-                raise ValueError(f"Conflicting existing file: {old_plugin}")
+        old_plugin = opencode_root / f"plugins/bflow-framework.{old_suffix}"
+        if not plugin_already_exists(old_plugin, old_external) and old_plugin.exists():
             obsolete.append(old_plugin)
         command = f"Run `{python} {shlex.quote(str(runtime))} --handoff` and follow its B-flow integration guidance.\n"
         external[host_roots["opencode"] / "commands/b-flow.md"] = command.encode()
@@ -162,16 +219,39 @@ def install(home, selected_hosts, host_roots):
             destinations.append(host_roots["opencode"] / category)
         if "antigravity" in selected_hosts:
             destinations.append(host_roots["antigravity"] / category)
+        if category == "skills":
+            for skill_source in sorted(source_root.iterdir()):
+                if skill_source.is_symlink():
+                    raise ValueError(f"Refusing symlink in bundled payload: {skill_source}")
+                if not skill_source.is_dir():
+                    continue
+                for destination in destinations:
+                    boundary = home if destination.is_relative_to(home) else next(root for root in host_roots.values() if destination.is_relative_to(root))
+                    reject_symlinks(destination, boundary)
+                    target_skill_dir = destination / skill_source.name
+                    if skill_already_exists(target_skill_dir, old_external):
+                        skipped.append(f"skill {skill_source.name}: skipped existing at {target_skill_dir}")
+                        continue
+                    for source in skill_source.rglob("*"):
+                        if source.is_symlink():
+                            raise ValueError(f"Refusing symlink in bundled payload: {source}")
+                        if not source.is_file() or "__pycache__" in source.parts or source.name == ".DS_Store":
+                            continue
+                        path = target_skill_dir / source.relative_to(skill_source)
+                        if path in external and external[path] != source.read_bytes():
+                            raise ValueError(f"Bundled payload conflicts with B-flow: {path}")
+                        external[path] = source.read_bytes()
+            continue
         for source in source_root.rglob("*"):
             if source.is_symlink():
                 raise ValueError(f"Refusing symlink in bundled payload: {source}")
-            if not source.is_file() or "__pycache__" in source.parts:
+            if not source.is_file() or "__pycache__" in source.parts or source.name == ".DS_Store":
                 continue
             for destination in destinations:
                 path = destination / source.relative_to(source_root)
                 if path in external and external[path] != source.read_bytes():
                     raise ValueError(f"Bundled payload conflicts with B-flow: {path}")
-                if category == "agents" and "opencode" in selected_hosts and major != 1 and destination == host_roots["opencode"] / "agents":
+                if "opencode" in selected_hosts and major != 1 and destination == host_roots["opencode"] / "agents":
                     external[path] = opencode_agent(source)
                 else:
                     external[path] = source.read_bytes()
@@ -267,7 +347,15 @@ def install(home, selected_hosts, host_roots):
         registrations["antigravity"] = entry
         config_plans[path] = encode(config)
     from gstack_runtime import install as install_gstack
-    gstack = install_gstack(home, selected_hosts)
+    try:
+        gstack = install_gstack(home, selected_hosts)
+        gstack_line = "gstack runtime: " + str(gstack)
+    except ValueError as exc:
+        if not str(exc).startswith("An existing gstack installation was preserved:"):
+            raise
+        gstack_target = home / ".claude" / "skills" / "gstack"
+        gstack_line = f"gstack runtime: skipped existing at {gstack_target}"
+        skipped.append(gstack_line)
     all_files = {**planned, **external, **config_plans}
     for path, data in all_files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -290,8 +378,9 @@ def install(home, selected_hosts, host_roots):
     print("Installed B-flow for " + ", ".join(selected_hosts))
     print(f"Runtime: {runtime}")
     report = ["Registered hosts: " + ", ".join(selected_hosts), "Runtime: " + str(runtime),
-              "gstack runtime: " + str(gstack),
+              gstack_line,
               "gstack browser: install on first use or run python3 install.py --gstack-browser"]
+    report.extend(skipped)
     if "opencode" in selected_hosts and major is None:
         report.append("OpenCode version not detected; v2 adapter selected. Verify the installed host version.")
     try:

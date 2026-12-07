@@ -181,10 +181,12 @@ class GlobalInstallTests(unittest.TestCase):
         plugin = self.home / ".config" / "opencode" / "plugins" / "bflow-framework.mjs"
         plugin.parent.mkdir(parents=True)
         plugin.write_text("existing user file\n", encoding="utf-8")
-        result = self.install("--host", "opencode", check=False)
-        self.assertNotEqual(result.returncode, 0)
+        result = self.install("--host", "opencode")
         self.assertEqual(plugin.read_text(encoding="utf-8"), "existing user file\n")
         self.assertIn("bflow-framework.mjs", result.stdout + result.stderr)
+        self.assertIn("skipped", (result.stdout + result.stderr).lower())
+        self.assertTrue((self.installed / "runtime" / "bflow_hook.py").is_file())
+        self.assertTrue((self.home / ".config" / "opencode" / "skills" / "b-flow" / "SKILL.md").is_file())
 
     def test_isolated_home_rejects_symlink_escape_and_ignores_host_overrides(self):
         outside = self.root / "outside"
@@ -289,12 +291,45 @@ class GlobalInstallTests(unittest.TestCase):
         antigravity.write_text(json.dumps({"mcpServers": {"context7": antigravity_context7}}), encoding="utf-8")
         opencode.write_text(json.dumps({"mcp": {"context7": opencode_context7}}), encoding="utf-8")
 
-        result = self.install(check=False)
+        result = self.install()
 
         self.assertIn(codex_original, codex.read_text(encoding="utf-8"))
         self.assertEqual(json.loads(antigravity.read_text(encoding="utf-8"))["mcpServers"]["context7"], antigravity_context7)
         self.assertEqual(json.loads(opencode.read_text(encoding="utf-8"))["mcp"]["context7"], opencode_context7)
-        self.assertIn("context7", (result.stdout + result.stderr).lower())
+        output = (result.stdout + result.stderr).lower()
+        self.assertIn("context7", output)
+        self.assertIn("skipped", output)
+
+    def test_existing_mcp_is_skipped_while_missing_mcp_is_registered(self):
+        self.set_opencode_version(2)
+        graph_bin = self.root / "bin" / "code-review-graph"
+        graph_bin.parent.mkdir(exist_ok=True)
+        graph_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        graph_bin.chmod(0o755)
+        self.env["PATH"] = str(graph_bin.parent) + os.pathsep + self.env.get("PATH", "")
+
+        codex = self.home / ".codex" / "config.toml"
+        antigravity = self.home / ".gemini" / "config" / "mcp_config.json"
+        opencode = self.home / ".config" / "opencode" / "opencode.json"
+        for path in (codex, antigravity, opencode):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        codex_original = '[mcp_servers.context7]\ncommand = "already-installed"\n'
+        antigravity_context7 = {"command": "already-installed"}
+        opencode_context7 = {"type": "local", "command": ["already-installed"]}
+        codex.write_text(codex_original, encoding="utf-8")
+        antigravity.write_text(json.dumps({"mcpServers": {"context7": antigravity_context7}}), encoding="utf-8")
+        opencode.write_text(json.dumps({"mcp": {"context7": opencode_context7}}), encoding="utf-8")
+
+        self.install()
+
+        self.assertIn('command = "already-installed"', codex.read_text(encoding="utf-8"))
+        self.assertIn("[mcp_servers.code-review-graph]", codex.read_text(encoding="utf-8"))
+        antigravity_servers = json.loads(antigravity.read_text(encoding="utf-8"))["mcpServers"]
+        self.assertEqual(antigravity_servers["context7"], antigravity_context7)
+        self.assertIn("code-review-graph", antigravity_servers)
+        opencode_mcp = json.loads(opencode.read_text(encoding="utf-8"))["mcp"]
+        self.assertEqual(opencode_mcp["context7"], opencode_context7)
+        self.assertIn("code-review-graph", opencode_mcp["servers"])
 
     def test_opencode_v2_context7_registration_preserves_other_servers(self):
         self.set_opencode_version(2)
@@ -306,6 +341,16 @@ class GlobalInstallTests(unittest.TestCase):
         servers = json.loads(opencode.read_text(encoding="utf-8"))["mcp"]["servers"]
         self.assertEqual(servers["custom"], existing)
         self.assertEqual(servers["context7"]["url"], "https://mcp.context7.com/mcp/oauth")
+
+    def test_opencode_v2_null_mcp_servers_defers_without_modifying_config(self):
+        self.set_opencode_version(2)
+        opencode = self.home / ".config" / "opencode" / "opencode.json"
+        opencode.parent.mkdir(parents=True)
+        original = json.dumps({"mcp": {"servers": None}})
+        opencode.write_text(original, encoding="utf-8")
+        result = self.install("--host", "opencode")
+        self.assertEqual(opencode.read_text(encoding="utf-8"), original)
+        self.assertIn("opencode: public MCP setup deferred", result.stdout)
 
     def test_installed_handoff_covers_manifest_and_stage_dependencies(self):
         self.install("--host", "codex")
@@ -323,6 +368,19 @@ class GlobalInstallTests(unittest.TestCase):
         for stage, _ in STAGES:
             self.assertIn(f"- {stage}: skills=", handoff)
 
+
+    def test_existing_gstack_plugin_is_skipped_without_blocking_install(self):
+        gstack_dir = self.home / '.claude' / 'skills' / 'gstack'
+        gstack_dir.mkdir(parents=True)
+        (gstack_dir / 'user-file').write_text('preserve', encoding='utf-8')
+        (self.package / 'gstack_runtime.py').write_text(
+            "def install(home, hosts): raise ValueError(f'An existing gstack installation was preserved: {home / \".claude/skills/gstack\"}')\n"
+        )
+        result = self.install('--host', 'codex')
+        self.assertEqual((gstack_dir / 'user-file').read_text(encoding='utf-8'), 'preserve')
+        self.assertIn('skipped existing', result.stdout.lower())
+        self.assertTrue((self.home / '.codex' / 'hooks.json').is_file())
+        self.assertTrue((self.installed / 'runtime' / 'bflow_hook.py').is_file())
 
     def test_gstack_failure_leaves_host_configuration_unmodified(self):
         (self.package / 'gstack_runtime.py').write_text("def install(home, hosts): raise ValueError('simulated gstack failure')\n")
