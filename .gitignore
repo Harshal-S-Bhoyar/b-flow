@@ -1,2 +1,48 @@
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Node / Bun
+node_modules/
+
+# OS / macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs & Temp
+*.log
+*.tmp
+*.bak
+
+# B-flow & Agent Runtime / Tool State
+.gravitas/
+.code-review-graph/
+graphify-out/
+state/
+.agents/b-flow-state.json
+

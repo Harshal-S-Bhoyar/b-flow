@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
+import tomllib
 
 sys.dont_write_bytecode = True
 
@@ -47,7 +49,40 @@ def reject_symlinks(path, base):
             raise ValueError(f"Refusing symlink in installation path: {parent}")
 
 
+def opencode_agent(source):
+    original = source.read_text(encoding="utf-8")
+    parts = original.split("---", 2)
+    if len(parts) != 3 or parts[0].strip():
+        raise ValueError(f"Invalid agent frontmatter: {source}")
+    lines = parts[1].splitlines()
+    description = next((line[len("description: "):] for line in lines if line.startswith("description: ")), "")
+    tools = [line.strip()[2:] for line in lines if line.strip().startswith("- ")]
+    action_map = {"view_file": "read", "grep_search": "grep", "find_by_name": "glob", "run_command": "shell", "write_to_file": "edit", "replace_file_content": "edit"}
+    unknown = set(tools) - action_map.keys()
+    if not description or not tools or unknown:
+        raise ValueError(f"Unsupported agent metadata in {source}: {sorted(unknown)}")
+    actions = sorted({action_map[tool] for tool in tools})
+    permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
+    permissions.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
+    frontmatter = {"name": source.stem, "description": description, "mode": "subagent", "permissions": permissions}
+    return ("---\n" + "\n".join(f"{key}: {json.dumps(value)}" for key, value in frontmatter.items()) + "\n---\n\n" + original).encode()
+
+
 def install(home, selected_hosts, host_roots):
+    payload = SOURCE / "payload"
+    payload_manifest = payload / "payload-manifest.json"
+    if payload_manifest.exists():
+        inventory = read_json(payload_manifest)
+        missing = []
+        for item in inventory.get("skills", []):
+            if not (payload / "skills" / item["id"] / "SKILL.md").is_file():
+                missing.append("skill: " + item["id"])
+        for item in inventory.get("agents", []):
+            name = item["id"] + ".md"
+            if not (payload / "agents" / name).is_file() and not (payload / "egm-upstream" / "agents" / name).is_file():
+                missing.append("agent: " + item["id"])
+        if missing:
+            raise ValueError("Missing required components: " + ", ".join(missing))
     root = home / ".local/share/bflow-framework"
     marker = root / "installed-files.json"
     reject_symlinks(marker, home)
@@ -62,7 +97,12 @@ def install(home, selected_hosts, host_roots):
         for source in (SOURCE / directory).rglob("*"):
             if source.is_file() and "__pycache__" not in source.parts:
                 planned[root / source.relative_to(SOURCE)] = source.read_bytes()
-    for name in ("manifest.json", "integrations.py"):
+    for source in (SOURCE / "payload" / "egm-upstream").rglob("*"):
+        if source.is_symlink():
+            raise ValueError(f"Refusing symlink in EGM payload: {source}")
+        if source.is_file() and source.name != ".DS_Store":
+            planned[root / "egm-upstream" / source.relative_to(SOURCE / "payload" / "egm-upstream")] = source.read_bytes()
+    for name in ("manifest.json", "integrations.py", "gstack_runtime.py"):
         source = SOURCE / name
         if source.exists():
             planned[root / name] = source.read_bytes()
@@ -109,11 +149,78 @@ def install(home, selected_hosts, host_roots):
         for stage in ("b-preplan", "b-plan", "b-plan-review", "b-implement", "b-test", "b-review-refactor"):
             command = f"Run `{python} {shlex.quote(str(runtime))} --stage {stage} --workspace .` and follow the resulting contract.\n"
             external[host_roots["opencode"] / f"commands/{stage}.md"] = command.encode()
+    # Copy complete bundled skill directories so their scripts and references resolve.
+    payload = SOURCE / "payload"
+    for category in ("skills", "agents"):
+        source_root = payload / category
+        if not source_root.is_dir():
+            continue
+        destinations = []
+        if category == "skills":
+            destinations.append(home / ".agents" / "skills")
+        if "opencode" in selected_hosts:
+            destinations.append(host_roots["opencode"] / category)
+        if "antigravity" in selected_hosts:
+            destinations.append(host_roots["antigravity"] / category)
+        for source in source_root.rglob("*"):
+            if source.is_symlink():
+                raise ValueError(f"Refusing symlink in bundled payload: {source}")
+            if not source.is_file() or "__pycache__" in source.parts:
+                continue
+            for destination in destinations:
+                path = destination / source.relative_to(source_root)
+                if path in external and external[path] != source.read_bytes():
+                    raise ValueError(f"Bundled payload conflicts with B-flow: {path}")
+                if category == "agents" and "opencode" in selected_hosts and major != 1 and destination == host_roots["opencode"] / "agents":
+                    external[path] = opencode_agent(source)
+                else:
+                    external[path] = source.read_bytes()
+    egm_agents = payload / "egm-upstream" / "agents"
+    for source in egm_agents.glob("*.md"):
+        if source.is_symlink():
+            raise ValueError(f"Refusing symlink in EGM agents: {source}")
+        for host in ("opencode", "antigravity"):
+            if host in selected_hosts:
+                destination = host_roots[host] / "agents" / source.name
+                content = source.read_text(encoding="utf-8") + f"\n\nEGM upstream resources: {root / 'egm-upstream' / 'upstream'}\n"
+                data = content.encode()
+                if destination in external and external[destination] != data:
+                    raise ValueError(f"Conflicting bundled agent: {destination}")
+                external[destination] = data
+    if "codex" in selected_hosts:
+        role_sources = list((payload / "agents").glob("*.md")) + list(egm_agents.glob("*.md"))
+        for source in role_sources:
+            description = f"B-flow {source.stem} role"
+            instructions = source.read_text(encoding="utf-8")
+            if source.parent == egm_agents:
+                instructions += f"\n\nEGM upstream resources: {root / 'egm-upstream' / 'upstream'}\n"
+            profile = "developer_instructions = " + json.dumps(instructions, ensure_ascii=False) + "\n"
+            external[host_roots["codex"] / "agents" / f"bflow-{source.stem}.toml"] = profile.encode()
     for path, data in external.items():
-        reject_symlinks(path, home if path.is_relative_to(home) else host_roots["opencode"])
+        boundary = home if path.is_relative_to(home) else next(root for root in host_roots.values() if path.is_relative_to(root))
+        reject_symlinks(path, boundary)
         if path.exists() and path.read_bytes() != data and old_external.get(str(path)) != hash_bytes(path.read_bytes()):
             raise ValueError(f"Conflicting existing file: {path}")
     config_plans = {}
+    if "codex" in selected_hosts:
+        path = host_roots["codex"] / "config.toml"
+        reject_symlinks(path, home if path.is_relative_to(home) else host_roots["codex"])
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        existing = tomllib.loads(current).get("agents", {})
+        if not isinstance(existing, dict):
+            raise ValueError(f"Invalid agents configuration: {path}")
+        additions = []
+        for source in list((payload / "agents").glob("*.md")) + list(egm_agents.glob("*.md")):
+            role = source.stem
+            entry = {"description": f"B-flow {role} role", "config_file": f"agents/bflow-{role}.toml"}
+            if role in existing and existing[role] != entry:
+                raise ValueError(f"Conflicting Codex agent: {role}")
+            if role not in existing:
+                additions.append(f"[agents.{role}]\ndescription = {json.dumps(entry['description'])}\nconfig_file = {json.dumps(entry['config_file'])}\n")
+        if additions:
+            updated = current + ("\n\n" if current else "") + "\n".join(additions)
+            tomllib.loads(updated)
+            config_plans[path] = updated.encode()
     if "codex" in selected_hosts:
         path = host_roots["codex"] / "hooks.json"
         reject_symlinks(path, home if path.is_relative_to(home) else host_roots["codex"])
@@ -159,6 +266,8 @@ def install(home, selected_hosts, host_roots):
         config["b-flow"] = entry
         registrations["antigravity"] = entry
         config_plans[path] = encode(config)
+    from gstack_runtime import install as install_gstack
+    gstack = install_gstack(home, selected_hosts)
     all_files = {**planned, **external, **config_plans}
     for path, data in all_files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -180,7 +289,9 @@ def install(home, selected_hosts, host_roots):
     }))
     print("Installed B-flow for " + ", ".join(selected_hosts))
     print(f"Runtime: {runtime}")
-    report = ["Registered hosts: " + ", ".join(selected_hosts), "Runtime: " + str(runtime)]
+    report = ["Registered hosts: " + ", ".join(selected_hosts), "Runtime: " + str(runtime),
+              "gstack runtime: " + str(gstack),
+              "gstack browser: install on first use or run python3 install.py --gstack-browser"]
     if "opencode" in selected_hosts and major is None:
         report.append("OpenCode version not detected; v2 adapter selected. Verify the installed host version.")
     try:
@@ -201,6 +312,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, help="install into an isolated home directory")
     parser.add_argument("--host", action="append", choices=HOSTS, help="target host (repeatable)")
+    parser.add_argument("--gstack-only", action="store_true", help="install or retry only the gstack runtime")
+    parser.add_argument("--gstack-browser", action="store_true", help="install or check gstack Chromium")
     args = parser.parse_args()
     home = (args.home or Path.home()).expanduser().resolve()
     isolated = args.home is not None
@@ -210,9 +323,19 @@ def main():
         "antigravity": home / ".gemini/config",
     }
     try:
+        if args.gstack_only and args.gstack_browser:
+            raise ValueError("Choose either --gstack-only or --gstack-browser")
+        if args.gstack_only:
+            from gstack_runtime import install as install_gstack
+            print(f"gstack runtime: {install_gstack(home, list(dict.fromkeys(args.host or HOSTS)))}")
+            return 0
+        if args.gstack_browser:
+            from gstack_runtime import ensure_browser
+            ensure_browser(home)
+            return 0
         install(home, list(dict.fromkeys(args.host or HOSTS)), roots)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"B-flow installation failed: {exc}", file=sys.stderr)
+    except (OSError, ValueError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        print(f"B-flow installation failed: {exc}. After correcting the cause, rerun the same command.", file=sys.stderr)
         return 1
     return 0
 

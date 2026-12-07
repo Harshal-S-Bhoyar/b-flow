@@ -6,11 +6,12 @@ B-flow is a six-stage development workflow for OpenCode, Antigravity, and Codex.
 
 ### 1. Check prerequisites
 
-Install Git, Python 3.11 or newer, and the AI agent you want to use: Codex, OpenCode, or Antigravity. Check Git and Python in a terminal:
+Install Git, Bun 1.4.2 or newer, Python 3.11 or newer, and the AI agent you want to use: Codex, OpenCode, or Antigravity. Check Git and Python in a terminal:
 
 ```sh
 git --version
 python3 --version
+bun --version
 ```
 
 Use a Python 3.11+ executable for the commands below. The installer uses Python's standard library, so there is no `pip install` step for B-flow. This installation has been tested on macOS. Linux and Windows host integration has not yet been verified.
@@ -23,13 +24,29 @@ cd b-flow
 python3 install.py
 ```
 
-The final command installs B-flow for the current user and configures all three supported agents. To configure selected agents, replace the final command with one or more `--host` options:
+The final command installs B-flow for the current user and configures all three supported agents. It downloads and builds a pinned gstack runtime in an isolated temporary profile, then installs it under `~/.claude/skills/gstack`. The initial install requires network access and can take several minutes. Existing unmanaged gstack installations are preserved and reported as conflicts. To configure selected agents, replace the final command with one or more `--host` options:
 
 ```sh
 python3 install.py --host codex --host opencode
 ```
 
 Available host names are `codex`, `opencode`, and `antigravity`. The installer prints the runtime location, registration results, and any existing entries it preserved.
+
+### Install or repair gstack separately
+
+To retry only the gstack runtime after fixing an installation error, run:
+
+```sh
+python3 install.py --gstack-only
+```
+
+The runtime includes the gstack preamble and browser tools. Chromium is downloaded when a browser skill first runs. To set it up or check it ahead of time, run:
+
+```sh
+python3 install.py --gstack-browser
+```
+
+The browser setup requires network access. An existing gstack directory not installed by B-flow is preserved and reported; inspect it before choosing how to resolve the conflict.
 
 ### 3. Restart and complete setup
 
@@ -52,6 +69,22 @@ Ask the agent to omit `--host codex` to configure all three hosts. Review the in
 The shared runtime is installed in `~/.local/share/bflow-framework`. Running the installer again updates its own files and reports conflicts with existing registrations. The installer keeps existing MCP entries when their IDs or known aliases match.
 
 The OpenCode adapter uses the installed CLI's major version to select its hook API. It prepares the V2 adapter if the CLI is unavailable during installation. Rerun the installer after installing OpenCode so it can confirm the version.
+
+## Install the gstack runtime
+
+The `gstack-qa` and `gstack-test-audit` skills require the separate gstack runtime. Install Git, Bash, and Bun 1.4.2 or newer, then run this command from the cloned B-flow directory:
+
+```sh
+python3 gstack_runtime.py --host codex
+```
+
+Choose `opencode` or `antigravity` for another host. The script downloads a pinned gstack revision and builds it in an isolated profile. It preserves an existing gstack installation and reports a conflict. For browser-based QA, install Chromium by running:
+
+```sh
+~/.claude/skills/gstack/bin/gstack-browser-ensure
+```
+
+The runtime setup requires internet access. The browser setup may also run on first use of a browser skill.
 
 ## Use B-flow
 
@@ -82,6 +115,18 @@ python3 ~/.local/share/bflow-framework/runtime/bflow_hook.py --handoff
 The brief includes the installation receipt, workflow stage dependencies, and instructions for adapting the hooks, skills, commands, plugins, and MCP integrations. The [component inventory](manifest.json) specifies which items ship with the framework and which use an upstream install, host extension catalog, or personal account.
 
 The installer registers Context7 for OAuth and registers the graph MCP when `code-review-graph` or `uvx` is available. Other authenticated and catalog-provided integrations include Stitch, CodeRabbit, AgentMemory, Gravitas, and Codex's bundled tools. Complete those from the selected agent using its own setup and credentials.
+
+## Check OpenCode discovery
+
+After installation, reload OpenCode and run these commands from the project directory:
+
+```sh
+opencode reload
+opencode api get /api/agent
+opencode api get /api/skill
+```
+
+The lists should include `egm-design` and `b-flow`, respectively. If the server is starting, wait for it to finish loading and check again. Use the `api` command to connect through OpenCode rather than making an unauthenticated HTTP request. [OpenCode API documentation](https://opencode.ai/docs/build/api)
 
 ## Verify on a disposable profile
 
