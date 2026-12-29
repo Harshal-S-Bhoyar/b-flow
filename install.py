@@ -128,7 +128,7 @@ def opencode_agent(source, *, allow_toolless=False, extra_body=""):
     permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
     permissions.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
     frontmatter = {"name": source.stem, "description": description, "mode": "subagent", "permissions": permissions}
-    body = original + extra_body
+    body = parts[2].lstrip("\r\n") + extra_body
     return ("---\n" + "\n".join(f"{key}: {json.dumps(value)}" for key, value in frontmatter.items()) + "\n---\n\n" + body).encode()
 
 
