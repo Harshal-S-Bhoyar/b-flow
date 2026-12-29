@@ -20,6 +20,17 @@ FAILED=0
 
 # --- Detect project type and run checks ---
 
+has_npm_script() {
+    local name="$1"
+    if command -v node &>/dev/null; then
+        node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts[process.argv[1]] ? 0 : 1)" "$name"
+    elif command -v python3 &>/dev/null; then
+        python3 -c "import json,sys; p=json.load(open('package.json',encoding='utf-8')); sys.exit(0 if p.get('scripts',{}).get(sys.argv[1]) else 1)" "$name"
+    else
+        return 1
+    fi
+}
+
 # Node.js / TypeScript
 if [ -f "package.json" ]; then
     echo "--- Node.js project detected ---"
@@ -34,7 +45,7 @@ if [ -f "package.json" ]; then
         fi
     fi
 
-    if command -v npm &>/dev/null && grep -q '"lint"' package.json; then
+    if command -v npm &>/dev/null && has_npm_script "lint"; then
         echo "Running linter..."
         if npm run lint 2>&1; then
             echo "✓ Lint passed"
@@ -44,7 +55,7 @@ if [ -f "package.json" ]; then
         fi
     fi
 
-    if command -v npm &>/dev/null && grep -q '"test"' package.json; then
+    if command -v npm &>/dev/null && has_npm_script "test"; then
         echo "Running tests..."
         if npm test 2>&1; then
             echo "✓ Tests passed"
@@ -54,7 +65,7 @@ if [ -f "package.json" ]; then
         fi
     fi
 
-    if command -v npm &>/dev/null && grep -q '"build"' package.json; then
+    if command -v npm &>/dev/null && has_npm_script "build"; then
         echo "Running build..."
         if npm run build 2>&1; then
             echo "✓ Build passed"
@@ -72,15 +83,23 @@ if [ -f "pyproject.toml" ] || [ -f "setup.py" ] || [ -f "requirements.txt" ]; th
     PYTHON_CMD="python3"
     if [ -f ".venv/bin/python3" ]; then
         PYTHON_CMD=".venv/bin/python3"
+    elif [ -f ".venv/Scripts/python.exe" ]; then
+        PYTHON_CMD=".venv/Scripts/python.exe"
     elif [ -f "venv/bin/python3" ]; then
         PYTHON_CMD="venv/bin/python3"
-    elif ! command -v $PYTHON_CMD &>/dev/null; then
+    elif [ -f "venv/Scripts/python.exe" ]; then
+        PYTHON_CMD="venv/Scripts/python.exe"
+    elif ! command -v "$PYTHON_CMD" &>/dev/null; then
         PYTHON_CMD="python"
     fi
 
-    if command -v $PYTHON_CMD &>/dev/null; then
+    if command -v "$PYTHON_CMD" &>/dev/null; then
         echo "Running syntax check..."
-        if $PYTHON_CMD -m py_compile $(find . -name "*.py" -not -path "./.venv/*" -not -path "./venv/*" | head -20) 2>&1; then
+        PY_FILES=()
+        while IFS= read -r -d '' file && [ "${#PY_FILES[@]}" -lt 20 ]; do
+            PY_FILES+=("$file")
+        done < <(find . -name "*.py" -not -path "./.venv/*" -not -path "./venv/*" -print0)
+        if [ "${#PY_FILES[@]}" -eq 0 ] || "$PYTHON_CMD" -m py_compile "${PY_FILES[@]}" 2>&1; then
             echo "✓ Syntax check passed"
         else
             echo "✗ Syntax check failed"

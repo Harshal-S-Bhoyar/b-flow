@@ -27,7 +27,15 @@ async function browserKit() {
   process.exit(1);
 }
 
-const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((path) => path && existsSync(path));
+const chrome = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : "",
+].find((path) => path && existsSync(path));
 const { chromium } = await browserKit();
 const browser = await chromium.launch(chrome ? { executablePath: chrome } : {});
 try {
@@ -110,13 +118,19 @@ try {
     copy.querySelectorAll("source").forEach((node) => node.remove());
     copy.querySelectorAll("[loading]").forEach((node) => node.removeAttribute("loading"));
     for (const node of copy.querySelectorAll("img[src], video[poster], image")) {
-      const attr = node.tagName === "VIDEO" ? "poster" : node.tagName.toLowerCase() === "image" ? "href" : "src";
+      const isImageEl = node.tagName.toLowerCase() === "image";
+      const attr = node.tagName === "VIDEO" ? "poster" : isImageEl ? (node.hasAttribute("href") ? "href" : "xlink:href") : "src";
       const value = node.getAttribute(attr);
       if (value) node.setAttribute(attr, await inline(absolute(value)));
     }
     copy.querySelectorAll("a[href]").forEach((node) => node.setAttribute("href", absolute(node.getAttribute("href"))));
     for (const node of copy.querySelectorAll("[style*='url(']")) {
       node.setAttribute("style", await urls(node.getAttribute("style"), location.href));
+    }
+    let head = copy.querySelector("head");
+    if (!head) {
+      head = document.createElement("head");
+      copy.prepend(head);
     }
     const style = document.createElement("style");
     let text = css.join("\n");
@@ -128,15 +142,15 @@ try {
       const meta = document.createElement("meta");
       meta.name = "color-scheme";
       meta.content = scheme;
-      copy.querySelector("head").prepend(meta);
+      head.prepend(meta);
     }
     style.textContent = text;
-    copy.querySelector("head").appendChild(style);
+    head.appendChild(style);
     if (label) {
       const meta = document.createElement("meta");
       meta.name = "unslop-pass";
       meta.content = label;
-      copy.querySelector("head").prepend(meta);
+      head.prepend(meta);
     }
     return "<!doctype html>\n" + copy.outerHTML;
   }, [label ?? "", scheme]);

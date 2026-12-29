@@ -19,12 +19,29 @@ REPO_ROOT = os.path.dirname(os.path.dirname(HOOK_DIR))
 
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "\n"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+POWERSHELLS = {"powershell", "powershell.exe", "pwsh", "pwsh.exe"}
+CMD_SHELLS = {"cmd", "cmd.exe"}
+PYTHON_BINS = {"python", "python3", "python.exe", "python3.exe", "py", "py.exe"}
+WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "time", "builtin"}
 GIT_VALUE_OPTIONS = {
     "-C", "-c", "--git-dir", "--work-tree", "--namespace",
     "--exec-path", "--config-env", "--super-prefix",
 }
-UNPARSABLE_COMMIT = re.compile(r"\bgit\b[\s\S]*\bcommit(?!-graph)\b", re.IGNORECASE)
+ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ALIAS_COMMIT = re.compile(r"^alias\.([A-Za-z0-9_-]+)=(?:!.*)?\bcommit(?!-graph)\b", re.IGNORECASE)
+PYTHON_COMMIT = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|Popen|run|call|check_output|check_call)\b[\s\S]*"
+    r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
+    re.IGNORECASE,
+)
+UNPARSABLE_COMMIT = re.compile(r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b", re.IGNORECASE)
 EMBEDDED_SUBSTITUTION = re.compile(r"\$\((.*?)\)|`([^`]+)`", re.DOTALL)
+
+
+def _strip_quotes(token):
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        return token[1:-1]
+    return token
 
 
 def _token_has_substitution_commit(token):
@@ -41,7 +58,8 @@ def _is_commit_subcommand(token):
 
 
 def _split(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
+    # posix=False keeps Windows backslashes intact (e.g. C:\Program Files\Git\cmd\git.exe).
+    lexer = shlex.shlex(command, posix=False, punctuation_chars="();<>|&`")
     lexer.whitespace_split = True
     # Shell comments start only at a word boundary; '#' inside a word is literal.
     lexer.commenters = ""
@@ -59,49 +77,173 @@ def _command_has_commit(command):
     return _tokens_have_commit(tokens)
 
 
+def _extract_command_tail(tokens, start_idx):
+    parts = []
+    j = start_idx
+    while j < len(tokens) and tokens[j] not in SEPARATORS:
+        parts.append(_strip_quotes(tokens[j]))
+        j += 1
+    return " ".join(parts)
+
+
 def _tokens_have_commit(tokens):
+    exe_suffixes = (".exe", ".cmd", ".bat", ".com", ".ps1")
+    at_cmd_start = True
     i = 0
     while i < len(tokens):
-        if _token_has_substitution_commit(tokens[i]):
+        raw_tok = tokens[i]
+        if raw_tok in SEPARATORS:
+            at_cmd_start = True
+            i += 1
+            continue
+
+        if _token_has_substitution_commit(raw_tok):
             return True
 
-        base = os.path.basename(tokens[i].replace("\\", "/")).lower()
+        tok = _strip_quotes(raw_tok)
+        if not at_cmd_start:
+            i += 1
+            continue
+
+        # Join unquoted Windows paths split on spaces (e.g. C:\Program Files\Git\cmd\git.exe).
+        if re.match(r"^[A-Za-z]:\\", tok) and not tok.lower().endswith(exe_suffixes):
+            parts = [tok]
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                nxt = _strip_quotes(tokens[j])
+                if "\\" in nxt or nxt.lower().endswith(exe_suffixes):
+                    parts.append(nxt)
+                    j += 1
+                    if nxt.lower().endswith(exe_suffixes):
+                        break
+                else:
+                    break
+            tok = " ".join(parts)
+            i = j - 1
+
+        if ENV_ASSIGN.match(tok):
+            i += 1
+            continue
+
+        base = os.path.basename(tok.replace("\\", "/")).lower()
 
         if base == "env":
-            rest = tokens[i + 1:]
-            for j, option in enumerate(rest):
-                if option in {"-S", "--split-string"} and j + 1 < len(rest):
-                    if _command_has_commit(rest[j + 1]):
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option in {"-S", "--split-string"} and j + 1 < len(tokens):
+                    if _command_has_commit(_strip_quotes(tokens[j + 1])):
                         return True
-                elif option.startswith("--split-string=") and _command_has_commit(option.split("=", 1)[1]):
-                    return True
-                elif option.startswith("-S") and len(option) > 2 and _command_has_commit(option[2:]):
-                    return True
+                    j += 2
+                    continue
+                if option.startswith("--split-string="):
+                    if _command_has_commit(option.split("=", 1)[1]):
+                        return True
+                elif option.startswith("-S") and len(option) > 2:
+                    if _command_has_commit(option[2:]):
+                        return True
+                elif option.startswith("-") or ENV_ASSIGN.match(option):
+                    j += 1
+                    continue
+                else:
+                    break
+                j += 1
+            i = j
+            continue
+
+        if base in WRAPPERS:
+            i += 1
+            continue
+
+        if base in POWERSHELLS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j]).lower()
+                if option in {"-c", "-command"} and j + 1 < len(tokens):
+                    if _command_has_commit(_extract_command_tail(tokens, j + 1)):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in CMD_SHELLS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j]).lower()
+                if option in {"/c", "/k"} and j + 1 < len(tokens):
+                    if _command_has_commit(_extract_command_tail(tokens, j + 1)):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
 
         if base in SHELLS or base == "eval":
-            rest = tokens[i + 1:]
-            for j, option in enumerate(rest):
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
                 is_shell_c = base != "eval" and option.startswith("-") and option.endswith("c")
-                if is_shell_c and j + 1 < len(rest) and _command_has_commit(rest[j + 1]):
+                if is_shell_c and j + 1 < len(tokens):
+                    if _command_has_commit(_strip_quotes(tokens[j + 1])):
+                        return True
+                    break
+                j += 1
+            if base == "eval" and i + 1 < len(tokens):
+                if _command_has_commit(_extract_command_tail(tokens, i + 1)):
                     return True
-            if base == "eval" and rest and _command_has_commit(rest[0]):
-                return True
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in PYTHON_BINS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option == "-c" and j + 1 < len(tokens):
+                    code = _strip_quotes(tokens[j + 1])
+                    if PYTHON_COMMIT.search(code):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
             i += 1
             continue
 
         if base in {"git", "git.exe"}:
+            aliases = set()
             j = i + 1
             while j < len(tokens) and tokens[j] not in SEPARATORS:
-                argument = tokens[j]
+                argument = _strip_quotes(tokens[j])
                 if argument.startswith("-"):
-                    j += 2 if argument in GIT_VALUE_OPTIONS else 1
+                    if argument in {"-c", "--config-env"} and j + 1 < len(tokens):
+                        cfg = _strip_quotes(tokens[j + 1])
+                        match = ALIAS_COMMIT.match(cfg)
+                        if match:
+                            aliases.add(match.group(1).lower())
+                        j += 2
+                        continue
+                    if argument.startswith("-c") and len(argument) > 2:
+                        match = ALIAS_COMMIT.match(argument[2:])
+                        if match:
+                            aliases.add(match.group(1).lower())
+                        j += 1
+                        continue
+                    if argument in GIT_VALUE_OPTIONS:
+                        j += 2
+                    else:
+                        j += 1
                     continue
-                if _is_commit_subcommand(argument):
+                if _is_commit_subcommand(argument) or argument.lower() in aliases:
                     return True
                 break
+            at_cmd_start = False
             i = max(j, i + 1)
             continue
 
+        at_cmd_start = False
         i += 1
     return False
 
@@ -185,16 +327,18 @@ def scan_staged_for_secrets(cwd=None):
             default_details = "no leaks found" if override_outcome == "passed" else f"betterleaks {override_outcome}"
             return override_outcome, os.environ.get("BETTERLEAKS_MOCK_DETAILS", default_details)
 
-    betterleaks_bin = shutil.which("betterleaks")
+    betterleaks_bin = shutil.which("betterleaks") or shutil.which("betterleaks.exe")
     if not betterleaks_bin:
-        candidate = os.path.expanduser("~/.local/bin/betterleaks")
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            betterleaks_bin = candidate
+        for name in ("betterleaks", "betterleaks.exe"):
+            candidate = os.path.expanduser(f"~/.local/bin/{name}")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                betterleaks_bin = candidate
+                break
 
     if not betterleaks_bin:
         return "skipped", "betterleaks not installed or not in PATH"
 
-    target_dir = cwd or REPO_ROOT
+    target_dir = cwd or os.getcwd()
     try:
         proc = subprocess.run(
             [betterleaks_bin, "git", "--staged", "--no-banner", "--no-color", "--verbose", "--legacy-print", "--redact=100"],
@@ -205,7 +349,9 @@ def scan_staged_for_secrets(cwd=None):
         )
         if proc.returncode != 0:
             details = (proc.stdout or proc.stderr or "").strip()
-            if proc.returncode == 1:
+            stderr_text = proc.stderr or ""
+            is_fatal = " FTL " in stderr_text or "not a git repository" in stderr_text.lower()
+            if proc.returncode == 1 and not is_fatal:
                 return "leak", details or "secrets detected"
             return "error", details or f"scanner failed with exit code {proc.returncode}"
         return "passed", "no leaks found"
@@ -213,11 +359,28 @@ def scan_staged_for_secrets(cwd=None):
         return "error", f"betterleaks scan error: {exc}"
 
 
+def _workspace_from_payload(payload):
+    if isinstance(payload, dict):
+        paths = payload.get("workspacePaths") or payload.get("workspace_paths") or []
+        if isinstance(paths, list) and paths and isinstance(paths[0], str):
+            return paths[0]
+        if isinstance(paths, str) and paths:
+            return paths
+        for key in ("workspace", "cwd"):
+            value = payload.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return os.getcwd()
+
+
 def main():
     try:
         raw_input = sys.stdin.read()
         if not raw_input.strip():
-            print(json.dumps({"decision": "allow"}))
+            print(json.dumps({
+                "decision": "force_ask",
+                "reason": "⚠️ GIT GUARD ERROR: Empty hook payload; failing closed to prevent unauthorized commits."
+            }))
             return
         payload = json.loads(raw_input)
     except Exception:
@@ -240,7 +403,7 @@ def main():
 
     if blocked:
         # Pre-flight security scan: Check staged files for secrets with betterleaks
-        outcome, leak_details = scan_staged_for_secrets(REPO_ROOT)
+        outcome, leak_details = scan_staged_for_secrets(_workspace_from_payload(payload))
         if outcome == "leak":
             leak_reason = (
                 "🚨 SECRET LEAK DETECTED BY BETTERLEAKS: Staged changes contain sensitive credentials or secrets.\n"

@@ -67,7 +67,7 @@ When resolving names in `Reviewers` and `Standards`:
     output format.
 *   **Standard Shortnames**: Map standard shortname (e.g., `feature-spec-standard`,
     `implementation-readiness-standard`, `zoom-out-standard`, `heilmeier-standard`,
-    `re-implementation-standard`) to `resources/document_standards/{name}.md`.
+    `re-implementation-standard`) to `../../egm-upstream/upstream/resources/document_standards/{name}.md`.
 *   **Custom Paths**: If the name contains a slash (`/`), treat it as an
     absolute or workspace-relative path and read it directly.
 
@@ -86,10 +86,10 @@ Evaluate the provided inputs (`TargetFile`, `SemanticTarget`, `Reviewers`,
         **only for the missing inputs**, one at a time via chat messages.
 3.  **Reviewer Recommendations**:
     *   *Feature Specs*: Recommend `design_critic` (mapped to
-        `resources/document_standards/feature-spec-standard.md`) and
-        `structural` (mapped to `resources/document_standards/feature-spec-standard.md`).
+        `../../egm-upstream/upstream/resources/document_standards/feature-spec-standard.md`) and
+        `structural` (mapped to `../../egm-upstream/upstream/resources/document_standards/feature-spec-standard.md`).
     *   *Implementation Plans*: Recommend `implementation_readiness`
-        (mapped to `resources/document_standards/implementation-readiness-standard.md`)
+        (mapped to `../../egm-upstream/upstream/resources/document_standards/implementation-readiness-standard.md`)
         and `codebase_details`.
 4.  **Confirm Configuration**: Display the consolidated plan (Target, Reviewers,
     and mapped Standards) and ask the user to confirm before proceeding.
@@ -120,7 +120,7 @@ file` mode is specified, confirm full-file line bounds).
         reviewer subagent in `Reviewers` directly.
         Instruct each subagent to first read its persona definition in
         `agents/{name}.md`, then audit `TargetFile` at the resolved line range
-        against its designated standard in `resources/document_standards/`,
+        against its designated standard in `../../egm-upstream/upstream/resources/document_standards/`,
         supplying `GoldfishContext`.
     *   Each reviewer produces findings with severity (🔴 Blocker, 🟡 Major, 🟢
         Nit), line numbers, discrepancy descriptions, and rationales.

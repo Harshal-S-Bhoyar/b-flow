@@ -31,14 +31,24 @@ if (!play) {
   try {
     execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
   } catch {
-    console.error("ffmpeg is not installed. Install it to render the video, for example `brew install ffmpeg`.");
+    console.error("ffmpeg is not installed. Install it via `brew install ffmpeg` (macOS), `winget install Gyan.FFmpeg` (Windows), or `apt install ffmpeg` (Debian/Ubuntu).");
     process.exit(1);
   }
 }
 
 const file = resolve(input);
 const root = dirname(file);
-const html = readFileSync(file, "utf8");
+if (!existsSync(file)) {
+  console.error(`story file not found: ${file}`);
+  process.exit(1);
+}
+let html;
+try {
+  html = readFileSync(file, "utf8");
+} catch (error) {
+  console.error(`failed to read story file: ${error.message}`);
+  process.exit(1);
+}
 const meta = (name) => new RegExp(`<meta\\s+name="${name}"\\s+content="([^"]*)"`, "i").exec(html)?.[1];
 const steps = (meta("unslop-steps") ?? "")
   .split(",")
@@ -49,6 +59,10 @@ if (steps.length === 0) {
   process.exit(1);
 }
 const [frameX = 0, frameY = 0, frameWidth = 960] = (meta("unslop-frame") ?? "0 0 960").split(/\s+/).map(Number);
+if (!Number.isFinite(frameWidth) || frameWidth <= 0) {
+  console.error(`invalid unslop-frame width: ${frameWidth} (must be > 0)`);
+  process.exit(1);
+}
 const kindOf = (text) => (/spac/i.test(text) ? "spacing" : /detail|radius|corner/i.test(text) ? "details" : null);
 
 const FRAME = wide ? { width: 1920, height: 1080 } : { width: 1080, height: 1080 };
@@ -369,7 +383,10 @@ const server = createServer((request, response) => {
     }
     const realRoot = realpathSync(root);
     const realTarget = realpathSync(rawTarget);
-    const isContained = realTarget.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
+    const rootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+    const isContained = process.platform === "win32"
+      ? realTarget.toLowerCase().startsWith(rootPrefix.toLowerCase())
+      : realTarget.startsWith(rootPrefix);
     if (!isContained || !statSync(realTarget).isFile()) {
       response.writeHead(404);
       return response.end();
@@ -392,7 +409,15 @@ if (!play) {
   mkdirSync(frames, { recursive: true });
 }
 
-const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((path) => path && existsSync(path));
+const chrome = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : "",
+].find((path) => path && existsSync(path));
 const { chromium } = await browserKit();
 const browser = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), headless: !play });
 const sleep = (ms) => new Promise((done) => setTimeout(done, Math.max(0, ms)));

@@ -14,9 +14,9 @@ class PayloadInstallationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.package = self.root / 'package'
-        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns('.git', '__pycache__', '.DS_Store'))
+        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns('.git', '__pycache__', '.code-review-graph', 'graphify-out', '.unlazy', '.DS_Store'))
         (self.package / 'gstack_runtime.py').write_text("from pathlib import Path\ndef install(home, hosts): return home / 'fake-gstack'\ndef ensure_browser(home): pass\n")
         self.home = self.root / 'profile'
         self.home.mkdir()
@@ -46,7 +46,13 @@ class PayloadInstallationTests(unittest.TestCase):
                 source = self.package / 'payload/egm-upstream/agents' / name
             for root in (self.home / '.config/opencode/agents', self.home / '.gemini/config/agents'):
                 installed = (root / name).read_text()
-                self.assertIn(source.read_text(), installed)
+                if root == self.home / '.config/opencode/agents':
+                    source_body = source.read_text().split('---', 2)[2].lstrip('\r\n')
+                    installed_body = installed.split('---', 2)[2].lstrip('\r\n')
+                    self.assertFalse(installed_body.startswith('---'))
+                    self.assertIn(source_body, installed_body)
+                else:
+                    self.assertIn(source.read_text(), installed)
                 if item['id'].startswith('egm-'):
                     self.assertIn(str(self.home / '.local/share/bflow-framework/egm-upstream/upstream'), installed)
             config = tomllib.loads((self.home / '.codex/config.toml').read_text())
@@ -144,7 +150,10 @@ class PayloadInstallationTests(unittest.TestCase):
         self.assertEqual(permissions[0], {'action': '*', 'resource': '*', 'effect': 'deny'})
         allowed = {entry['action'] for entry in permissions if entry['effect'] == 'allow'}
         self.assertEqual(allowed, {'read', 'grep', 'glob'})
-        self.assertIn((self.package / 'payload/agents/planner.md').read_text(), text)
+        source_body = (self.package / 'payload/agents/planner.md').read_text().split('---', 2)[2].lstrip('\r\n')
+        installed_body = text.split('---', 2)[2].lstrip('\r\n')
+        self.assertFalse(installed_body.startswith('---'))
+        self.assertIn(source_body, installed_body)
 
     def test_missing_egm_agent_fails_before_changes(self):
         (self.package / 'payload/egm-upstream/agents/egm-design.md').unlink()

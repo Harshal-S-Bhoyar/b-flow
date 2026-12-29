@@ -111,7 +111,7 @@ if (shapeError) {
 }
 
 const quote = (value) => {
-  if (process.platform === "win32") return '"' + String(value).replace(/"/g, '""') + '"';
+  if (process.platform === "win32") return '"' + String(value).replace(/"/g, '\\"') + '"';
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 };
 const command = quote(process.execPath) + " " + quote(script) + " " + MANAGED_MARKER +

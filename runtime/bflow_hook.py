@@ -57,7 +57,7 @@ STEPS = [s["hook"] for s in CONFIG["steps"]]
 STEP_CONFIG = {s["hook"]: s for s in CONFIG["steps"]}
 CONTEXT_FILES = CONFIG.get("contextFiles", [])
 FALLBACKS = CONFIG.get("fallbacks", {})
-STATE_REL = Path(".agents") / "b-flow-state.json"
+FRONTEND_DIRS = CONFIG.get("frontendDirs", [])
 
 
 # ─── State ────────────────────────────────────────────────────────────────────
@@ -141,8 +141,16 @@ def detect_hook(user_input):
     text = user_input.strip().lower()
 
     for step in STEPS:
-        pattern = r"^/?" + re.escape(step) + r"(?![a-z0-9-])"
-        if re.search(pattern, text):
+        pattern = r"^/?" + re.escape(step) + r"(?![a-z0-9-])(.*)$"
+        match = re.match(pattern, text, re.DOTALL)
+        if match:
+            rest = match.group(1).strip()
+            # Ignore conversational questions/bug mentions when not explicitly slash-invoked.
+            if not text.startswith("/") and rest and (
+                rest.endswith("?")
+                or re.search(r"\b(is not working|isn't working|doesn't work|does not work|why|what is|how does)\b", rest)
+            ):
+                return None
             return step
 
     if re.search(r"^/?b-flow(?![a-z0-9-])", text):
@@ -157,20 +165,22 @@ def extract_phase(user_input):
 
 
 FRONTEND_SIGNAL = re.compile(
-    r"\b(frontend|front-end|front end|ui|ux|user interface|page|screen|component|"
-    r"layout|responsive|tailwind|css|react|next\.?js|design system|dashboard|modal|"
-    r"form|button)\b",
+    r"\b(frontend|front-end|front end|ui|ux|user interface|landing page|web page|"
+    r"screen|component|layout|responsive|tailwind|css|react|next\.?js|"
+    r"design system|dashboard|modal|form|button)\b",
     re.I,
 )
 
 
 def detect_frontend(user_input, workspace):
-    """True when the task looks like frontend work: wording or src/web changes."""
+    """True when the task looks like frontend work by wording or configured frontend dirs."""
     if user_input and FRONTEND_SIGNAL.search(user_input):
         return True
+    if not FRONTEND_DIRS:
+        return False
     try:
         result = subprocess.run(
-            ["git", "-C", str(workspace), "status", "--porcelain", "--", "src/web"],
+            ["git", "-C", str(workspace), "status", "--porcelain", "--", *FRONTEND_DIRS],
             capture_output=True,
             text=True,
             timeout=5,
@@ -258,7 +268,7 @@ def build_injection(step, workspace, state, frontend=False):
         else:
             lines += [
                 "### Frontend add-ons: not activated (no frontend signal)",
-                "- Re-run with `--frontend` if this phase touches `src/web/**`.",
+                "- Re-run with `--frontend` if this phase touches frontend files.",
                 "",
             ]
 
@@ -331,18 +341,20 @@ def build_status_message(state, workspace=None):
 
 def _activate(step, workspace, phase=None, frontend=False):
     state = load_state(workspace)
-    turn = os.environ.get("BUILD_MATE_BFLOW_TURN_ID")
-    if turn and state and state.get("_codex_turn") == turn and state.get("currentStep") == step:
+    session = os.environ.get("BUILD_MATE_BFLOW_SESSION_ID", "")
+    turn = os.environ.get("BUILD_MATE_BFLOW_TURN_ID", "")
+    turn_key = f"{session}:{turn}" if turn else ""
+    if turn_key and state and state.get("_codex_turn") == turn_key and state.get("currentStep") == step:
         return build_injection(step, workspace, state, frontend)
-    # b-preplan starts a fresh cycle; a new phase must not inherit old progress.
-    if state is not None and step == "b-preplan" and phase and state.get("phase") != phase:
+    # b-preplan starts a fresh cycle (both bare b-preplan and a new phase).
+    if state is not None and step == "b-preplan" and (not phase or state.get("phase") != phase):
         state = None
     if state is None:
         state = create_state(step, phase or "")
     else:
         state = advance_state(state, step, phase)
-    if turn:
-        state["_codex_turn"] = turn
+    if turn_key:
+        state["_codex_turn"] = turn_key
     save_state(workspace, state)
     return build_injection(step, workspace, state, frontend)
 
@@ -350,18 +362,13 @@ def _activate(step, workspace, phase=None, frontend=False):
 def activate(step, workspace, phase=None, frontend=False):
     lock_path = state_path(workspace).with_suffix(".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a") as lock:
-        try:
-            _lock_file(lock)
-        except OSError:
-            pass
+    # Binary mode is required for byte-range locking (msvcrt.locking) on Windows.
+    with lock_path.open("a+b") as lock:
+        _lock_file(lock)
         try:
             return _activate(step, workspace, phase, frontend)
         finally:
-            try:
-                _unlock_file(lock)
-            except OSError:
-                pass
+            _unlock_file(lock)
 
 
 def _workspace_from_payload(payload):

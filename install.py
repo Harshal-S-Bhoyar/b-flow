@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,25 @@ def plugin_already_exists(plugin_path, old_external):
     return not is_managed_file(plugin_path, old_external)
 
 
-def opencode_agent(source):
+def quote_arg(value):
+    text = str(value)
+    if os.name == "nt":
+        return '"' + text.replace('"', '\\"') + '"'
+    return shlex.quote(text)
+
+
+def write_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".bflow-", delete=False) as temporary:
+        temporary.write(data)
+        temporary_path = Path(temporary.name)
+    try:
+        os.replace(temporary_path, path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def opencode_agent(source, *, allow_toolless=False, extra_body=""):
     original = source.read_text(encoding="utf-8")
     parts = original.split("---", 2)
     if len(parts) != 3 or parts[0].strip():
@@ -103,13 +122,60 @@ def opencode_agent(source):
     tools = [line.strip()[2:] for line in lines if line.strip().startswith("- ")]
     action_map = {"view_file": "read", "grep_search": "grep", "find_by_name": "glob", "run_command": "shell", "write_to_file": "edit", "replace_file_content": "edit"}
     unknown = set(tools) - action_map.keys()
-    if not description or not tools or unknown:
+    if not description or unknown or (not tools and not allow_toolless):
         raise ValueError(f"Unsupported agent metadata in {source}: {sorted(unknown)}")
-    actions = sorted({action_map[tool] for tool in tools})
+    actions = sorted({action_map[tool] for tool in tools}) if tools else ["glob", "grep", "read"]
     permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
     permissions.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
     frontmatter = {"name": source.stem, "description": description, "mode": "subagent", "permissions": permissions}
-    return ("---\n" + "\n".join(f"{key}: {json.dumps(value)}" for key, value in frontmatter.items()) + "\n---\n\n" + original).encode()
+    body = parts[2].lstrip("\r\n") + extra_body
+    return ("---\n" + "\n".join(f"{key}: {json.dumps(value)}" for key, value in frontmatter.items()) + "\n---\n\n" + body).encode()
+
+
+def tool_setup_notes(selected_hosts):
+    """Return dynamic setup hints for optional host/skill tools without changing user PATH."""
+    notes = []
+    if "codex" in selected_hosts and not shutil.which("codex"):
+        notes.append(
+            "Optional (Codex): codex CLI not found on PATH. Install it "
+            "(e.g. npm install -g @openai/codex) or add its bin folder to your user profile PATH "
+            "(or ask your agent to add it) before testing Codex host discovery."
+        )
+    if not shutil.which("ffmpeg"):
+        notes.append(
+            "Optional (unslop story.mjs): ffmpeg not found on PATH. Install it "
+            "(Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: apt install ffmpeg) "
+            "or add its bin folder to your user profile PATH (or ask your agent to add it)."
+        )
+    playwright_note = (
+        "Optional (unslop snapshot.mjs/story.mjs): run `npm install -D playwright && "
+        "npx playwright install chromium` in your target project."
+    )
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            pw_dir = Path(appdata) / "npm" / "node_modules" / "@playwright" / "cli" / "node_modules"
+            if (pw_dir / "playwright-core").is_dir():
+                playwright_note = (
+                    f"Optional (unslop): found playwright-core at {pw_dir}. Either run "
+                    "`npm install -D playwright` in your target project, or set NODE_PATH to that "
+                    "folder on your user profile / shell (or ask your agent to configure it)."
+                )
+    notes.append(playwright_note)
+    try:
+        from gstack_runtime import _find_bash, _find_bun
+    except ImportError:
+        return notes
+    for label, finder in (("bun", _find_bun), ("bash", _find_bash)):
+        if not shutil.which(label):
+            found = finder()
+            if found:
+                notes.append(
+                    f"Note (gstack): {label} was found dynamically at {found} (not on PATH). "
+                    f"B-flow uses it automatically; optionally add {Path(found).parent} to your "
+                    "user profile PATH (or ask your agent to add it) for direct CLI use."
+                )
+    return notes
 
 
 def install(home, selected_hosts, host_roots):
@@ -135,11 +201,11 @@ def install(home, selected_hosts, host_roots):
     old = previous.get("files", {})
     old_external = previous.get("external", {})
     registrations = previous.get("registrations", {}).copy()
-    python = shlex.quote(sys.executable)
+    python = quote_arg(sys.executable)
     planned = {}
     for directory in ("runtime", "adapters", "hooks"):
         for source in (SOURCE / directory).rglob("*"):
-            if source.is_file() and "__pycache__" not in source.parts:
+            if source.is_file() and "__pycache__" not in source.parts and source.name != ".DS_Store":
                 planned[root / source.relative_to(SOURCE)] = source.read_bytes()
     for source in (SOURCE / "payload" / "egm-upstream").rglob("*"):
         if source.is_symlink():
@@ -148,20 +214,22 @@ def install(home, selected_hosts, host_roots):
             planned[root / "egm-upstream" / source.relative_to(SOURCE / "payload" / "egm-upstream")] = source.read_bytes()
     for name in ("manifest.json", "integrations.py", "gstack_runtime.py"):
         source = SOURCE / name
-        if source.exists():
+        if source.is_file():
             planned[root / name] = source.read_bytes()
     for path, data in planned.items():
         reject_symlinks(path, home)
-        if path.exists() and path.read_bytes() != data:
+        if path.exists() and not path.is_file():
+            raise ValueError(f"Refusing to overwrite non-file: {path}")
+        if path.is_file() and path.read_bytes() != data:
             rel = str(path.relative_to(root))
             if old.get(rel) != hash_bytes(path.read_bytes()):
                 raise ValueError(f"Refusing to overwrite modified file: {path}")
     runtime = root / "runtime/bflow_hook.py"
     skill = ("---\nname: b-flow\ndescription: Run the B-flow development workflow.\n---\n\n"
              "Run the installed runtime from the current project directory.\n\n"
-             f"`{python} {shlex.quote(str(runtime))} --handoff` shows integration setup.\n"
-             f"`{python} {shlex.quote(str(runtime))} --stage <stage> --workspace <project>` activates a stage.\n"
-             f"`{python} {shlex.quote(str(runtime))} --status --workspace <project>` shows progress.\n")
+             f"`{python} {quote_arg(runtime)} --handoff` shows integration setup.\n"
+             f"`{python} {quote_arg(runtime)} --stage <stage> --workspace <project>` activates a stage.\n"
+             f"`{python} {quote_arg(runtime)} --status --workspace <project>` shows progress.\n")
     external = {}
     obsolete = []
     skipped = []
@@ -178,6 +246,7 @@ def install(home, selected_hosts, host_roots):
             skipped.append(f"skill b-flow: skipped existing at {skill_dir}")
         else:
             external[skill_dir / "SKILL.md"] = skill.encode()
+    major = None
     if "opencode" in selected_hosts:
         opencode_root = host_roots["opencode"]
         opencode_boundary = home if opencode_root.is_relative_to(home) else opencode_root
@@ -201,10 +270,10 @@ def install(home, selected_hosts, host_roots):
         old_plugin = opencode_root / f"plugins/bflow-framework.{old_suffix}"
         if not plugin_already_exists(old_plugin, old_external) and old_plugin.exists():
             obsolete.append(old_plugin)
-        command = f"Run `{python} {shlex.quote(str(runtime))} --handoff` and follow its B-flow integration guidance.\n"
+        command = f"Run `{python} {quote_arg(runtime)} --handoff` and follow its B-flow integration guidance.\n"
         external[host_roots["opencode"] / "commands/b-flow.md"] = command.encode()
         for stage in ("b-preplan", "b-plan", "b-plan-review", "b-implement", "b-test", "b-review-refactor"):
-            command = f"Run `{python} {shlex.quote(str(runtime))} --stage {stage} --workspace .` and follow the resulting contract.\n"
+            command = f"Run `{python} {quote_arg(runtime)} --stage {stage} --workspace .` and follow the resulting contract.\n"
             external[host_roots["opencode"] / f"commands/{stage}.md"] = command.encode()
     # Copy complete bundled skill directories so their scripts and references resolve.
     payload = SOURCE / "payload"
@@ -259,11 +328,14 @@ def install(home, selected_hosts, host_roots):
     for source in egm_agents.glob("*.md"):
         if source.is_symlink():
             raise ValueError(f"Refusing symlink in EGM agents: {source}")
+        extra = f"\n\nEGM upstream resources: {root / 'egm-upstream' / 'upstream'}\n"
         for host in ("opencode", "antigravity"):
             if host in selected_hosts:
                 destination = host_roots[host] / "agents" / source.name
-                content = source.read_text(encoding="utf-8") + f"\n\nEGM upstream resources: {root / 'egm-upstream' / 'upstream'}\n"
-                data = content.encode()
+                if host == "opencode" and major != 1:
+                    data = opencode_agent(source, allow_toolless=True, extra_body=extra)
+                else:
+                    data = (source.read_text(encoding="utf-8") + extra).encode()
                 if destination in external and external[destination] != data:
                     raise ValueError(f"Conflicting bundled agent: {destination}")
                 external[destination] = data
@@ -279,7 +351,9 @@ def install(home, selected_hosts, host_roots):
     for path, data in external.items():
         boundary = home if path.is_relative_to(home) else next(root for root in host_roots.values() if path.is_relative_to(root))
         reject_symlinks(path, boundary)
-        if path.exists() and path.read_bytes() != data and old_external.get(str(path)) != hash_bytes(path.read_bytes()):
+        if path.exists() and not path.is_file():
+            raise ValueError(f"Refusing to overwrite non-file: {path}")
+        if path.is_file() and path.read_bytes() != data and old_external.get(str(path)) != hash_bytes(path.read_bytes()):
             raise ValueError(f"Conflicting existing file: {path}")
     config_plans = {}
     if "codex" in selected_hosts:
@@ -309,7 +383,7 @@ def install(home, selected_hosts, host_roots):
         entries = hooks.setdefault("UserPromptSubmit", [])
         if not isinstance(entries, list):
             raise ValueError(f"Invalid UserPromptSubmit in {path}")
-        command = python + " " + shlex.quote(str(root / "adapters/codex.py"))
+        command = python + " " + quote_arg(root / "adapters/codex.py")
         entry = {"hooks": [{"type": "command", "command": command, "timeout": 20}]}
         old_entry = registrations.get("codex_prompt")
         if old_entry and old_entry in entries and old_entry != entry:
@@ -320,7 +394,7 @@ def install(home, selected_hosts, host_roots):
         pretool = hooks.setdefault("PreToolUse", [])
         if not isinstance(pretool, list):
             raise ValueError(f"Invalid PreToolUse in {path}")
-        pretool_entry = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": command, "timeout": 20}]}
+        pretool_entry = {"matcher": "^(Bash|shell|local_shell|exec_command|run_command)$", "hooks": [{"type": "command", "command": command, "timeout": 20}]}
         old_pretool = registrations.get("codex_pretool")
         if old_pretool and old_pretool in pretool and old_pretool != pretool_entry:
             pretool[pretool.index(old_pretool)] = pretool_entry
@@ -332,12 +406,16 @@ def install(home, selected_hosts, host_roots):
         path = host_roots["antigravity"] / "hooks.json"
         reject_symlinks(path, home)
         config = read_json(path)
-        command = python + " " + shlex.quote(str(runtime))
+        command = python + " " + quote_arg(runtime)
         entry = {
             "enabled": True,
-            "PreInvocation": [{"type": "command", "command": command, "timeout": 15}],
+            "PreInvocation": [
+                {"type": "command", "command": command, "timeout": 15},
+                {"type": "command", "command": python + " " + quote_arg(root / "hooks/agent_memory_guard.py"), "timeout": 10},
+                {"type": "command", "command": python + " " + quote_arg(root / "hooks/pre_invocation_guard.py"), "timeout": 10},
+            ],
             "PreToolUse": [{"matcher": "grep_search|run_command|manage_task|send_command_input", "hooks": [{
-                "type": "command", "command": python + " " + shlex.quote(str(root / "adapters/antigravity.py")), "timeout": 15,
+                "type": "command", "command": python + " " + quote_arg(root / "adapters/antigravity.py"), "timeout": 15,
             }]}],
         }
         old_entry = registrations.get("antigravity")
@@ -358,19 +436,17 @@ def install(home, selected_hosts, host_roots):
         skipped.append(gstack_line)
     all_files = {**planned, **external, **config_plans}
     for path, data in all_files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists() or path.read_bytes() != data:
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".bflow-", delete=False) as temporary:
-                temporary.write(data)
-                temporary_path = Path(temporary.name)
-            try:
-                os.replace(temporary_path, path)
-            finally:
-                temporary_path.unlink(missing_ok=True)
+        if not path.is_file() or path.read_bytes() != data:
+            write_atomic(path, data)
+    for rel, old_hash in old.items():
+        stale = root / rel
+        if stale not in planned and stale.is_file() and not stale.is_symlink():
+            if hash_bytes(stale.read_bytes()) == old_hash:
+                stale.unlink()
     for path in obsolete:
         path.unlink()
         old_external.pop(str(path), None)
-    marker.write_bytes(encode({
+    write_atomic(marker, encode({
         "files": {str(p.relative_to(root)): hash_bytes(d) for p, d in planned.items()},
         "external": {**old_external, **{str(p): hash_bytes(d) for p, d in external.items()}},
         "registrations": registrations,
@@ -391,10 +467,11 @@ def install(home, selected_hosts, host_roots):
         report.append("Integration installer is unavailable; use --handoff for setup.")
     else:
         report.extend(configure_integrations(home, selected_hosts, root, host_roots=host_roots))
-    (root / "install-report.json").write_bytes(encode({"results": report}))
+    report.extend(tool_setup_notes(selected_hosts))
+    write_atomic(root / "install-report.json", encode({"results": report}))
     for line in report:
         print(line)
-    print(f"Agent handoff: {python} {shlex.quote(str(runtime))} --handoff")
+    print(f"Agent handoff: {python} {quote_arg(runtime)} --handoff")
 
 
 def main():
@@ -406,9 +483,11 @@ def main():
     args = parser.parse_args()
     home = (args.home or Path.home()).expanduser().resolve()
     isolated = args.home is not None
+    codex_env = (os.environ.get("CODEX_HOME") or "").strip()
+    xdg_env = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
     roots = {
-        "codex": home / ".codex" if isolated else Path(os.environ.get("CODEX_HOME", home / ".codex")).expanduser(),
-        "opencode": (home / ".config" if isolated else Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")).expanduser()) / "opencode",
+        "codex": home / ".codex" if isolated else Path(codex_env or (home / ".codex")).expanduser(),
+        "opencode": (home / ".config" if isolated else Path(xdg_env or (home / ".config")).expanduser()) / "opencode",
         "antigravity": home / ".gemini/config",
     }
     try:

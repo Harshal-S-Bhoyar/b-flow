@@ -15,18 +15,47 @@ def load(name):
     return module
 
 
+def _extract_workspace(payload):
+    paths = payload.get("workspacePaths")
+    if isinstance(paths, list) and paths and isinstance(paths[0], str):
+        return paths[0]
+    if isinstance(paths, str) and paths:
+        return paths
+    return payload.get("workspace") or os.getcwd()
+
+
 def main():
-    payload = json.load(sys.stdin)
-    tool_call = payload.get("toolCall", {})
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            raise ValueError("Empty hook payload")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("Hook payload must be a JSON object")
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"decision": "force_ask", "reason": f"B-flow guard error: {exc}"}))
+        return
+
+    tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
     name = tool_call.get("name", "")
-    args = tool_call.get("args", {})
-    workspace = payload.get("workspace") or os.getcwd()
-    if payload.get("workspacePaths"):
-        workspace = payload["workspacePaths"][0]
+    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
+    workspace = _extract_workspace(payload)
+
     guard = load("git_commit_guard")
     if any(guard.inspect_command(item) for item in guard._command_candidates(payload)):
-        print(json.dumps({"decision": "force_ask", "reason": "Git commit requires user confirmation."}))
+        outcome, details = guard.scan_staged_for_secrets(workspace)
+        if outcome == "leak":
+            print(json.dumps({
+                "decision": "deny",
+                "reason": f"SECRET LEAK DETECTED BY BETTERLEAKS: Commit blocked.\n{details}",
+            }))
+            return
+        print(json.dumps({
+            "decision": "force_ask",
+            "reason": f"Git commit requires user confirmation. Secret scan ({outcome}): {details}",
+        }))
         return
+
     graph_ready = any((Path(workspace) / marker).exists() for marker in ("graphify-out", ".code-review-graph"))
     if graph_ready:
         search = load("code_search_guard")

@@ -19,8 +19,7 @@ the aligned problem and requirements from the brainstorm phase.
 
 ## Execution Constraints (CRITICAL)
 
-1.  You **MUST** read and apply the
-    execution instructions in `resources/execution_instructions.md`.
+1.  Follow the execution constraints listed directly in this file.
 2.  **Artifact-First Delivery (MANDATORY)**: You are **STRICTLY FORBIDDEN** from
     presenting large proposals, drafts, summaries, or plans directly in the chat
     pane. You **MUST** write them directly to the working directory (or your
@@ -279,7 +278,7 @@ strictly:
 3.  **Self-Evaluate against Zoom Out Standard**: Before saving the file,
     self-evaluate the compiled design document (contents of `design_draft.md`)
     against the EGM Zoom Out Standard
-    (`resources/document_standards/zoom-out-standard.md`).
+    (`../../egm-upstream/upstream/resources/document_standards/zoom-out-standard.md`).
     Verify that the design remains focused on the root problem, does not
     introduce premature optimizations or speculative logic (YAGNI), maximizes
     reuse, and avoids repeating itself. If any issues are found, present them to

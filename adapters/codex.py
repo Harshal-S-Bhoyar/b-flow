@@ -8,46 +8,95 @@ import subprocess
 import sys
 
 
+def load_hook(name):
+    hooks = Path(__file__).resolve().parent.parent / "hooks"
+    spec = importlib.util.spec_from_file_location(name, hooks / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def main():
-    payload = json.load(sys.stdin)
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            raise ValueError("Empty hook payload")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("Hook payload must be a JSON object")
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"B-flow codex adapter error: {exc}", file=sys.stderr)
+        print("{}")
+        return
+
     event = payload.get("hook_event_name")
     workspace = payload.get("cwd") or payload.get("workspace") or os.getcwd()
     if event == "PreToolUse":
-        command = payload.get("tool_input", {}).get("command", "")
-        hooks = Path(__file__).resolve().parent.parent / "hooks"
-        spec = importlib.util.spec_from_file_location("git_commit_guard", hooks / "git_commit_guard.py")
-        guard = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard)
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        command = tool_input.get("command", "")
+        guard = load_hook("git_commit_guard")
         reason = ""
         decision = "ask"
         if guard.inspect_command(command):
-            reason = "Git commit requires user confirmation."
+            outcome, details = guard.scan_staged_for_secrets(workspace)
+            if outcome == "leak":
+                decision = "deny"
+                reason = f"SECRET LEAK DETECTED BY BETTERLEAKS: Commit blocked.\n{details}"
+            else:
+                reason = f"Git commit requires user confirmation. Secret scan ({outcome}): {details}"
         elif any((Path(workspace) / name).exists() for name in ("graphify-out", ".code-review-graph")):
-            spec = importlib.util.spec_from_file_location("code_search_guard", hooks / "code_search_guard.py")
-            search_guard = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(search_guard)
+            search_guard = load_hook("code_search_guard")
             result = search_guard.check_run_command({"CommandLine": command})
             if result.get("decision") == "deny":
                 reason = result.get("reason", "Code search blocked")
                 decision = "deny"
         if reason:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "permissionDecision": decision, "permissionDecisionReason": reason}}))
+            print(json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "permissionDecision": decision,
+                    "permissionDecisionReason": reason,
+                }
+            }))
         else:
             print("{}")
         return
+
     if event != "UserPromptSubmit":
         print("{}")
         return
+
     env = os.environ.copy()
     env["BUILD_MATE_BFLOW_SESSION_ID"] = str(payload.get("session_id") or "")
     env["BUILD_MATE_BFLOW_TURN_ID"] = str(payload.get("turn_id") or "")
     runtime = Path(__file__).resolve().parent.parent / "runtime" / "bflow_hook.py"
-    proc = subprocess.run([sys.executable, str(runtime)], input=json.dumps({
-        "prompt": payload.get("prompt", ""), "workspace": workspace,
-    }), text=True, capture_output=True, check=True, env=env)
-    result = json.loads(proc.stdout)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(runtime)],
+            input=json.dumps({"prompt": payload.get("prompt", ""), "workspace": workspace}),
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            print(f"B-flow hook exited {proc.returncode}: {proc.stderr}", file=sys.stderr)
+            print("{}")
+            return
+        result = json.loads(proc.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        print(f"B-flow codex adapter runtime error: {exc}", file=sys.stderr)
+        print("{}")
+        return
+
     messages = [item.get("ephemeralMessage", "") for item in result.get("injectSteps", [])]
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(messages)}}))
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": "\n\n".join(messages),
+        }
+    }))
 
 
 if __name__ == "__main__":

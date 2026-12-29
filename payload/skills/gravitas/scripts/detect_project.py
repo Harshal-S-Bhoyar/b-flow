@@ -24,7 +24,7 @@ LANGUAGE_MARKERS = {
     "rust": ["Cargo.toml"],
     "go": ["go.mod"],
     "java": ["pom.xml", "build.gradle"],
-    "csharp": [".csproj", ".sln"],
+    "csharp": ["*.csproj", "*.sln"],
     "ruby": ["Gemfile"],
     "php": ["composer.json"],
 }

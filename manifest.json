@@ -67,9 +67,9 @@
     {
       "kind": "plugin",
       "id": "egm",
-      "status": "setup-required",
+      "status": "bundled",
       "source": "https://github.com/google/elephant-goldfish-model/blob/main/docs/harnesses.md",
-      "setup": "Install official EGM skills using the host instructions. Review any BuildMate-specific extensions from an authorized copy separately. Use the stage's design and review instructions as the fallback."
+      "setup": "EGM skills and agents are bundled in payload/egm-upstream and payload/skills. Review any local extensions separately. Use the stage's design and review instructions as the fallback."
     },
     {
       "kind": "plugin",
@@ -80,8 +80,8 @@
     {
       "kind": "plugin",
       "id": "ponytail",
-      "status": "setup-required",
-      "setup": "Use @dietrichgebert/ponytail as the OpenCode plugin package where available. On other hosts, install Ponytail from its authorized marketplace or use the stage's minimal implementation guidance."
+      "status": "bundled",
+      "setup": "Ponytail skill is bundled in payload/skills/ponytail. Optionally install @dietrichgebert/ponytail for the OpenCode plugin package where available."
     },
     {
       "kind": "plugin",
@@ -100,8 +100,8 @@
     {
       "kind": "tool",
       "id": "graphify",
-      "status": "setup-required",
-      "setup": "Install the upstream graphify CLI and initialize its workspace graph. Treat it as an alternative to the graph MCP for stage navigation."
+      "status": "bundled",
+      "setup": "Graphify skill is bundled in payload/skills/graphify. Install the upstream graphify CLI to run workspace graph extraction and queries."
     },
     {
       "kind": "tool",
@@ -130,8 +130,14 @@
     {
       "kind": "tool",
       "id": "gstack-qa",
-      "status": "setup-required",
-      "setup": "Install the authorized gstack QA skills when browser or coverage review needs them. Record the stage's fallback when unavailable."
+      "status": "bundled",
+      "setup": "gstack-qa skill is bundled in payload/skills/gstack-qa; run install.py --gstack-only (and --gstack-browser for Chromium) to install the pinned runtime."
+    },
+    {
+      "kind": "tool",
+      "id": "gstack-test-audit",
+      "status": "bundled",
+      "setup": "gstack-test-audit skill is bundled in payload/skills/gstack-test-audit. Use after test suites to prune low-value or duplicate tests."
     },
     {
       "kind": "command",

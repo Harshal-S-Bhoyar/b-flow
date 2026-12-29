@@ -53,7 +53,7 @@ detect_language() {
     echo "java"
     return
   fi
-  if [ -f "*.csproj" ] || [ -f "*.sln" ]; then
+  if compgen -G "*.csproj" >/dev/null || compgen -G "*.sln" >/dev/null; then
     echo "csharp"
     return
   fi
@@ -64,7 +64,35 @@ detect_language() {
   echo "unknown"
 }
 
-LANG="${1:-}"
+LANG=""
+COVERAGE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --lang)
+      LANG="${2:-}"
+      shift 2
+      ;;
+    --lang=*)
+      LANG="${1#--lang=}"
+      shift
+      ;;
+    --coverage)
+      COVERAGE=1
+      shift
+      ;;
+    -*)
+      log_warn "Unknown option: $1"
+      shift
+      ;;
+    *)
+      if [ -z "$LANG" ]; then
+        LANG="$1"
+      fi
+      shift
+      ;;
+  esac
+done
+
 if [ -z "$LANG" ]; then
   LANG=$(detect_language)
 fi
@@ -96,7 +124,7 @@ verify_typescript() {
 
   # Lint
   log_info "Step 2/3: Lint (eslint)"
-  if [ -f ".eslintrc*" ] || [ -f "eslint.config*" ]; then
+  if compgen -G ".eslintrc*" >/dev/null || compgen -G "eslint.config*" >/dev/null; then
     if output=$(npx eslint . --max-warnings 0 2>&1); then
       log_pass "Lint: clean (0 warnings)"
     else
@@ -110,7 +138,9 @@ verify_typescript() {
   # Tests
   log_info "Step 3/3: Tests"
   if command -v vitest &>/dev/null || npx vitest --version &>/dev/null 2>&1; then
-    if output=$(npx vitest run --reporter=verbose 2>&1); then
+    VITEST_ARGS=(run --reporter=verbose)
+    [ "$COVERAGE" -eq 1 ] && VITEST_ARGS+=(--coverage)
+    if output=$(npx vitest "${VITEST_ARGS[@]}" 2>&1); then
       # Extract test counts
       passed=$(echo "$output" | grep -E "Tests:.*passed" | tail -1)
       log_pass "Tests: $passed"
@@ -175,7 +205,9 @@ verify_python() {
   # Tests
   log_info "Step 3/3: Tests (pytest)"
   if command -v pytest &>/dev/null; then
-    if output=$(pytest -v --tb=short 2>&1); then
+    PYTEST_ARGS=(-v --tb=short)
+    [ "$COVERAGE" -eq 1 ] && PYTEST_ARGS+=(--cov)
+    if output=$(pytest "${PYTEST_ARGS[@]}" 2>&1); then
       passed=$(echo "$output" | grep -E "passed" | tail -1)
       log_pass "Tests: $passed"
     else
@@ -265,6 +297,35 @@ verify_go() {
   fi
 }
 
+verify_java() {
+  log_info "Running Java verification chain..."
+  if [ -f "pom.xml" ] && command -v mvn &>/dev/null; then
+    if output=$(mvn test 2>&1); then log_pass "Maven tests passed"; else log_fail "Maven tests FAILED"; echo "$output" | tail -20; fi
+  elif [ -f "gradlew" ]; then
+    if output=$(./gradlew test 2>&1); then log_pass "Gradle tests passed"; else log_fail "Gradle tests FAILED"; echo "$output" | tail -20; fi
+  else
+    log_warn "No Java build tool found — skipping"
+  fi
+}
+
+verify_csharp() {
+  log_info "Running C# verification chain..."
+  if command -v dotnet &>/dev/null; then
+    if output=$(dotnet test 2>&1); then log_pass "dotnet test passed"; else log_fail "dotnet test FAILED"; echo "$output" | tail -20; fi
+  else
+    log_warn "dotnet CLI not found — skipping"
+  fi
+}
+
+verify_ruby() {
+  log_info "Running Ruby verification chain..."
+  if command -v bundle &>/dev/null; then
+    if output=$(bundle exec rspec 2>&1); then log_pass "rspec passed"; else log_fail "rspec FAILED"; echo "$output" | tail -20; fi
+  else
+    log_warn "bundle not found — skipping"
+  fi
+}
+
 # ============================================================
 # Run detection
 # ============================================================
@@ -274,10 +335,13 @@ case "$LANG" in
   python|py) verify_python ;;
   rust|rs) verify_rust ;;
   go) verify_go ;;
+  java) verify_java ;;
+  csharp|cs|dotnet) verify_csharp ;;
+  ruby|rb) verify_ruby ;;
   *)
     log_warn "Language '$LANG' not auto-detected or supported yet."
-    log_info "Supported: typescript, python, rust, go"
-    log_info "Usage: bash verify.sh typescript"
+    log_info "Supported: typescript, python, rust, go, java, csharp, ruby"
+    log_info "Usage: bash verify.sh --lang typescript [--coverage]"
     echo ""
     echo "VERDICT: UNKNOWN — language not identified"
     exit 1
