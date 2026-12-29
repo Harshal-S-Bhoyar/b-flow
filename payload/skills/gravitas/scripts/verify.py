@@ -26,6 +26,10 @@ FALLBACK_CHAINS = {
     "python": f'"{sys.executable}" -m pytest -q',
     "rust": "cargo test",
     "go": "go test ./...",
+    "java": "mvn test",
+    "csharp": "dotnet test",
+    "ruby": "bundle exec rspec",
+    "php": "vendor/bin/phpunit",
 }
 
 
@@ -39,24 +43,62 @@ def detect_language() -> str:
         ("go", "go.mod"),
         ("java", "pom.xml"),
         ("java", "build.gradle"),
-        ("csharp", ".sln"),
+        ("csharp", "*.sln"),
+        ("csharp", "*.csproj"),
         ("ruby", "Gemfile"),
         ("php", "composer.json"),
     ]
     for lang, marker in checks:
-        if (cwd / marker).exists():
+        if "*" in marker:
+            if any(cwd.glob(marker)):
+                return lang
+        elif (cwd / marker).exists():
             return lang
     return "unknown"
 
 
+def _split_chain(command: str) -> list[str]:
+    """Split a command string on unquoted && operators."""
+    parts = []
+    current = []
+    quote = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            current.append(ch)
+            i += 1
+            continue
+        if command[i:i + 2] == "&&":
+            parts.append("".join(current).strip())
+            current = []
+            i += 2
+            continue
+        current.append(ch)
+        i += 1
+    parts.append("".join(current).strip())
+    return [p for p in parts if p]
+
+
 def run_verification(command: str) -> tuple[bool, str]:
     """Run the verification command and return (success, output)."""
+    import os
     import shlex
     try:
-        commands = [cmd.strip() for cmd in command.split("&&")]
+        commands = _split_chain(command)
         full_output = ""
+        use_posix = os.name != "nt"
         for cmd in commands:
-            parts = shlex.split(cmd)
+            parts = shlex.split(cmd, posix=use_posix)
+            if not use_posix:
+                parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in ("'", '"') else p for p in parts]
             result = subprocess.run(parts, capture_output=True, text=True, timeout=300)
             full_output += result.stdout + result.stderr
             if result.returncode != 0:

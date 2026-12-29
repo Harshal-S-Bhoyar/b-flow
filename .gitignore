@@ -45,4 +45,17 @@ node_modules/
 graphify-out/
 state/
 .agents/b-flow-state.json
+.unlazy/
+
+# code-review-graph install outputs (local IDE/agent config)
+.claude/
+.gemini/
+.github/
+.kiro/
+.mcp.json
+.windsurfrules
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+opencode.jsonc
 

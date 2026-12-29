@@ -10,9 +10,11 @@ metadata:
 
 A **Stop hook** that checks three things before Claude can finish a session, using only **deterministic checks** — file modification timestamps, disk usage, and regex patterns on the transcript text. No AI inference.
 
-This is distinct from reasoning gates (like `self-audit`): delivery-gate checks machine-verifiable facts; self-audit checks output quality across four reasoning dimensions. Together they form defense in depth:
+> **Host scope:** This Stop hook targets **Claude Code** (`~/.claude/scripts/` and `~/.claude/settings.json`). Other hosts (Codex, OpenCode, Antigravity) do not load `~/.claude/settings.json` hooks automatically.
+
+This is distinct from reasoning gates: delivery-gate checks machine-verifiable facts; reasoning review checks output quality. Together they form defense in depth:
 - **delivery-gate**: "Was the learning library touched today? Is disk space safe?"
-- **self-audit**: "Is the file content correct, complete, and honest?"
+- **reasoning review**: "Is the file content correct, complete, and honest?"
 
 This is the same pattern as CI pipeline gates — automated, deterministic checks that verify machine-readable facts rather than trusting self-reported status.
 
@@ -128,6 +130,4 @@ This code went through 4 rounds of automated code review (CodeRabbit + Greptile)
 
 ## See Also
 
-- `self-audit` — Reasoning quality gate (completeness/consistency/groundedness/honesty)
-- `verification-loop` — Code quality checks (build/type/lint/test)
-- `gateguard` — PreToolUse safety gate
+- External ECC sibling skills (not bundled in B-flow): `self-audit`, `verification-loop`, `gateguard`

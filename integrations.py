@@ -59,17 +59,19 @@ def write_config(path, previous, contents):
     if contents == previous:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    if previous is None:
+        # Exclusive create avoids overwriting a file created concurrently without requiring os.link.
+        with path.open("xb") as handle:
+            handle.write(contents)
+        return
     file = tempfile.NamedTemporaryFile(dir=path.parent, mode="wb", delete=False)
     temporary = Path(file.name)
     try:
         with file:
             file.write(contents)
-        if previous is None:
-            os.link(temporary, path)
-        else:
-            if read_config(path) != previous:
-                raise ValueError(f"{path.name} changed during setup; run the installer again")
-            os.replace(temporary, path)
+        if read_config(path) != previous:
+            raise ValueError(f"{path.name} changed during setup; run the installer again")
+        os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -123,10 +125,88 @@ def unique_keys(pairs):
     return values
 
 
+def _strip_jsonc(text):
+    """Strip // comments, /* */ comments, and trailing commas outside JSON strings."""
+    no_comments = []
+    i = 0
+    n = len(text)
+    in_str = False
+    escaped = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_str:
+            no_comments.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            no_comments.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        no_comments.append(ch)
+        i += 1
+    cleaned = "".join(no_comments)
+    out = []
+    i = 0
+    n = len(cleaned)
+    in_str = False
+    escaped = False
+    while i < n:
+        ch = cleaned[i]
+        if in_str:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and cleaned[j] in " \t\r\n":
+                j += 1
+            if j < n and cleaned[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def read_json(path):
     previous = read_config(path)
+    if previous is None:
+        return previous, {}
+    text = previous.decode("utf-8")
+    if path.suffix.lower() == ".jsonc":
+        text = _strip_jsonc(text)
     try:
-        config = json.loads(previous, object_pairs_hook=unique_keys) if previous else {}
+        config = json.loads(text, object_pairs_hook=unique_keys)
     except json.JSONDecodeError:
         raise ValueError(f"{path.name} is not plain JSON; add MCP entries using the agent") from None
     if not isinstance(config, dict):
@@ -153,10 +233,10 @@ def configure_antigravity(path, graph_command):
 def opencode_major():
     command = shutil.which("opencode")
     if not command:
-        return 2
+        return None
     with tempfile.TemporaryDirectory(prefix="bflow-opencode-") as directory:
         profile = Path(directory)
-        env = {name: os.environ[name] for name in ("PATH", "SystemRoot", "WINDIR") if name in os.environ}
+        env = {name: os.environ[name] for name in ("PATH", "SystemRoot", "WINDIR", "PATHEXT", "COMSPEC", "ComSpec") if name in os.environ}
         env.update({
             "HOME": directory,
             "USERPROFILE": directory,
@@ -178,11 +258,11 @@ def opencode_major():
                 cwd=directory, env=env, timeout=5,
             ).stdout
         except (OSError, subprocess.SubprocessError):
-            return 2
-    match = re.search(r"(?m)^v?(\d+)\.\d+\.\d+", version)
+            return None
+    match = re.search(r"(?m)^(?:opencode[ \t]+)?v?(\d+)\.\d+\.\d+", version)
     if match:
         return int(match[1])
-    return 2
+    return None
 
 
 def configure_opencode(root, graph_command):
@@ -200,7 +280,7 @@ def configure_opencode(root, graph_command):
     desired = {"context7": {"type": "remote", "url": CONTEXT7_URL}}
     if graph_command:
         desired["code-review-graph"] = {"type": "local", "command": graph_command}
-    if version >= 2:
+    if version is None or version >= 2:
         servers = mcp["servers"] if "servers" in mcp else {}
         if not isinstance(servers, dict):
             raise ValueError("existing OpenCode MCP servers configuration is not an object")

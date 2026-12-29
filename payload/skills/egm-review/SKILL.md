@@ -295,7 +295,7 @@ plain chat):
 
 1.  **Delegate to Synthesizer Subagent**: Spawn `egm-synthesizer` (or the
     specialized `egm-zoom-out` subagent at `agents/zoom_out.md`) on `full file`
-    applying `resources/document_standards/zoom-out-standard.md`. When running
+    applying `../../egm-upstream/upstream/resources/document_standards/zoom-out-standard.md`. When running
     as Step 8 (Intermediate Zoom Out), include `zoom_out_report.md` path in
     context and focus on additions/mitigations from Comprehension and Critic
     stages.
@@ -327,7 +327,7 @@ plain chat):
 1.  **Delegate to Synthesizer Subagent**: Spawn `egm-synthesizer` (or the
     `egm-comprehension` subagent at `agents/comprehension.md`) on `FeatureRange`
     & `DetailedRange` applying
-    `resources/document_standards/re-implementation-standard.md`.
+    `../../egm-upstream/upstream/resources/document_standards/re-implementation-standard.md`.
 2.  **Delivery**: Write findings to `comprehension_report.md` using your
     file-writing tool.
 3.  **Notify User (No Chat Dumps)**: Notify user that findings are written to

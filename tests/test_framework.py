@@ -31,7 +31,7 @@ class GlobalInstallTests(unittest.TestCase):
         self.other_workspace = self.root / "another-workspace"
         self.other_workspace.mkdir()
         self.package = self.root / "independent-copy"
-        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns(".git", "__pycache__", ".code-review-graph", "graphify-out", ".unlazy", ".DS_Store"))
         (self.package / 'gstack_runtime.py').write_text("from pathlib import Path\ndef install(home, hosts): return home / 'fake-gstack'\ndef ensure_browser(home): pass\n")
         self.installed = self.home / ".local" / "share" / "bflow-framework"
         self.env = dict(os.environ)
@@ -65,11 +65,15 @@ class GlobalInstallTests(unittest.TestCase):
             self.fail(f"Invalid hook output: {result.stdout!r} ({error})")
 
     def set_opencode_version(self, major):
-        shim = self.root / "bin" / "opencode"
-        shim.parent.mkdir(exist_ok=True)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        if os.name == "nt":
+            shim_cmd = bin_dir / "opencode.cmd"
+            shim_cmd.write_text(f"@echo off\r\necho {major}.0.0\r\n", encoding="utf-8")
+        shim = bin_dir / "opencode"
         shim.write_text(f"#!/bin/sh\nprintf '{major}.0.0\\n'\n", encoding="utf-8")
         shim.chmod(0o755)
-        self.env["PATH"] = str(shim.parent) + os.pathsep + self.env.get("PATH", "")
+        self.env["PATH"] = str(bin_dir) + os.pathsep + self.env.get("PATH", "")
 
     def test_standalone_install_registers_three_hosts_and_reinstall_preserves_settings(self):
         codex = self.home / ".codex" / "hooks.json"
@@ -193,7 +197,12 @@ class GlobalInstallTests(unittest.TestCase):
         outside.mkdir()
         self.env.update(CODEX_HOME=str(outside), XDG_CONFIG_HOME=str(outside))
         config = self.home / ".config"
-        config.symlink_to(outside, target_is_directory=True)
+        try:
+            config.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows Developer Mode / symlink privilege required")
+            raise
         result = self.install("--host", "opencode", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symlink", (result.stdout + result.stderr).lower())
@@ -304,6 +313,8 @@ class GlobalInstallTests(unittest.TestCase):
         self.set_opencode_version(2)
         graph_bin = self.root / "bin" / "code-review-graph"
         graph_bin.parent.mkdir(exist_ok=True)
+        if os.name == "nt":
+            (graph_bin.parent / "code-review-graph.cmd").write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
         graph_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         graph_bin.chmod(0o755)
         self.env["PATH"] = str(graph_bin.parent) + os.pathsep + self.env.get("PATH", "")

@@ -142,12 +142,19 @@ def main() -> None:
             # This Stop was already blocked once; blocking again would loop forever.
             sys.exit(0)
         if isinstance(payload, dict) and 'transcript_path' in payload:
-            tp = os.path.expanduser(payload['transcript_path'])
-            if os.path.exists(tp):
-                with open(tp, 'r', encoding='utf-8') as f:
-                    transcript = f.read()
-            else:
-                log.warning('transcript_path %s not found, falling back to raw stdin', tp)
+            raw_tp = payload['transcript_path']
+            if isinstance(raw_tp, str) and raw_tp.strip():
+                from pathlib import Path
+                tp_path = Path(raw_tp).expanduser().resolve()
+                allowed_roots = (
+                    Path(os.environ.get('CLAUDE_PROJECT_DIR', os.getcwd())).resolve(),
+                    (Path.home() / '.claude').resolve(),
+                )
+                if any(tp_path.is_relative_to(root) for root in allowed_roots) and tp_path.is_file():
+                    with open(tp_path, 'r', encoding='utf-8') as f:
+                        transcript = f.read()
+                else:
+                    log.warning('transcript_path %s rejected (missing or outside allowed roots)', tp_path)
     except (json.JSONDecodeError, TypeError, OSError):
         pass
 

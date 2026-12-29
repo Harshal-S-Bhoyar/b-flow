@@ -14,9 +14,9 @@ class PayloadInstallationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.package = self.root / 'package'
-        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns('.git', '__pycache__', '.DS_Store'))
+        shutil.copytree(SOURCE, self.package, ignore=shutil.ignore_patterns('.git', '__pycache__', '.code-review-graph', 'graphify-out', '.unlazy', '.DS_Store'))
         (self.package / 'gstack_runtime.py').write_text("from pathlib import Path\ndef install(home, hosts): return home / 'fake-gstack'\ndef ensure_browser(home): pass\n")
         self.home = self.root / 'profile'
         self.home.mkdir()

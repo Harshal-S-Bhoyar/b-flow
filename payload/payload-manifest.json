@@ -4,224 +4,268 @@
     {
       "id": "autofix",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream coderabbitai/skills"
     },
     {
       "id": "baseline-ui",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream ibelick/ui-skills"
     },
     {
       "id": "code-review",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream coderabbitai/skills"
     },
     {
       "id": "codehealth-mcp",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream codescene-oss/codehealth-mcp (CodeScene token required at runtime)"
     },
     {
       "id": "conventional-commit-review",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "origin: personal; owner-declared MIT (2026-12-29), upstream URL not supplied"
     },
     {
       "id": "delivery-gate",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC (origin: ECC)"
     },
     {
       "id": "design-an-interface",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills"
     },
     {
       "id": "e2e-testing",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC (origin: ECC)"
     },
     {
       "id": "egm-brainstorm",
       "status": "bundled",
-      "license": "unverified"
+      "license": "Apache-2.0",
+      "licenseSource": "payload frontmatter + payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-draft",
       "status": "bundled",
-      "license": "unverified"
+      "license": "Apache-2.0",
+      "licenseSource": "payload frontmatter + payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-review",
       "status": "bundled",
-      "license": "unverified"
+      "license": "Apache-2.0",
+      "licenseSource": "payload frontmatter + payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-review-loop",
       "status": "bundled",
-      "license": "unverified"
+      "license": "Apache-2.0",
+      "licenseSource": "payload frontmatter + payload/egm-upstream/LICENSE"
     },
     {
       "id": "git-guardrails",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills (git-guardrails-claude-code); owner-declared MIT"
     },
     {
       "id": "graphify",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT OR Apache-2.0",
+      "licenseSource": "upstream Graphify-Labs/graphify (dual-licensed)"
     },
     {
       "id": "gravitas",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "payload SKILL.md frontmatter"
     },
     {
       "id": "grill-me",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills"
     },
     {
       "id": "gstack-qa",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream garrytan/gstack"
     },
     {
       "id": "gstack-test-audit",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream garrytan/gstack"
     },
     {
       "id": "improve-codebase-architecture",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills"
     },
     {
       "id": "improve-ui",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream ibelick/ui-skills; owner-declared MIT"
     },
     {
       "id": "openspec-archive-change",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "payload SKILL.md frontmatter"
     },
     {
       "id": "ponytail",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "payload SKILL.md frontmatter"
     },
     {
       "id": "tdd",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills"
     },
     {
       "id": "to-issues",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream mattpocock/skills"
     },
     {
       "id": "ui-ux-pro-max",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream nextlevelbuilder/ui-ux-pro-max-skill"
     },
     {
       "id": "unlazy",
       "status": "bundled",
-      "license": "license-in-payload"
+      "license": "MIT",
+      "licenseSource": "payload/skills/unlazy/LICENSE"
     },
     {
       "id": "unslop",
       "status": "bundled",
-      "license": "unverified"
+      "license": "CC-BY-4.0",
+      "licenseSource": "payload SKILL.md frontmatter"
     }
   ],
   "agents": [
     {
       "id": "build-error-resolver",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC"
     },
     {
       "id": "code-architect",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream anthropics/claude-plugins-official"
     },
     {
       "id": "code-reviewer",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC"
     },
     {
       "id": "csharp-reviewer",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC; owner-declared MIT"
     },
     {
       "id": "database-reviewer",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC"
     },
     {
       "id": "egm-comprehension",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-design",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-structural",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-style",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-synthesizer",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "egm-zoom-out",
       "status": "bundled",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "licenseSource": "payload/egm-upstream/LICENSE"
     },
     {
       "id": "planner",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC; owner-declared MIT"
     },
     {
       "id": "pr-test-analyzer",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream anthropics/claude-plugins-official"
     },
     {
       "id": "refactor-cleaner",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC; owner-declared MIT"
     },
     {
       "id": "security-reviewer",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC; owner-declared MIT"
     },
     {
       "id": "silent-failure-hunter",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream anthropics/claude-plugins-official"
     },
     {
       "id": "tdd-guide",
       "status": "bundled",
-      "license": "unverified"
+      "license": "MIT",
+      "licenseSource": "upstream affaan-m/ECC; owner-declared MIT"
     }
   ]
 }

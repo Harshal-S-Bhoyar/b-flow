@@ -1,27 +1,26 @@
 {
   "workflow": "b-flow",
   "version": "1.2.0",
-  "description": "BUILD MATE phased development workflow \u2014 6 sequential hooks",
+  "description": "B-flow phased development workflow \u2014 6 sequential hooks",
   "contextFiles": [
-    "AGENTS.md",
-    "CONTEXT-MAP.md",
-    "CONTEXT.md"
+    "AGENTS.md"
   ],
+  "frontendDirs": [],
   "fallbacks": {
     "csharp-reviewer": "code-reviewer",
-    "code-architect": "architect",
+    "code-architect": "code-reviewer",
     "silent-failure-hunter": "code-reviewer",
     "pr-test-analyzer": "tdd-guide",
-    "egm-design": "architect",
-    "egm-zoom-out": "architect",
+    "egm-design": "code-architect",
+    "egm-zoom-out": "code-architect",
     "egm-synthesizer": "planner",
-    "egm-comprehension": "general",
-    "egm-structural": "general",
-    "egm-style": "general"
+    "egm-comprehension": "code-reviewer",
+    "egm-structural": "code-reviewer",
+    "egm-style": "code-reviewer"
   },
   "harnessNotes": [
     "If `code-review-graph` MCP tools are unavailable, use `graphify query` / `graphify explain` instead.",
-    "`context7_context7` is optional; if unavailable, use `docs-lookup` or official documentation and mark unverified API claims.",
+    "`context7` is optional; if unavailable, use `docs-lookup` or official documentation and mark unverified API claims.",
     "`codehealth-mcp` is optional; if CodeScene MCP is unavailable, skip it and rely on code review plus tests.",
     "`gstack-qa` and `gstack-test-audit` are optional; if unavailable, record them as skipped and continue with the remaining checks.",
     "If a named agent is unavailable, use the fallback from `fallbacks` above."
@@ -131,10 +130,10 @@
       ],
       "mcp": [
         "code-review-graph",
-        "context7_context7"
+        "context7"
       ],
       "optionalMcp": [
-        "context7_context7"
+        "context7"
       ],
       "conditional": {
         "frontend": {
@@ -166,7 +165,7 @@
         "Use the `tdd` skill: write the failing test first, then the smallest implementation, then refactor.",
         "Follow `gravitas` invariants. Switch to `gravitas-highstakes` before migrations, schema changes, auth changes, or any irreversible operation.",
         "Apply `ponytail` at level `ultra`: the smallest complete change; no speculative abstraction, option, or wrapper.",
-        "Use `context7_context7` only if the MCP server is available; otherwise use `docs-lookup` or official documentation. Mark unverified API claims instead of guessing.",
+        "Use `context7` only if the MCP server is available; otherwise use `docs-lookup` or official documentation. Mark unverified API claims instead of guessing.",
         "Use `get_impact_radius_tool` (code-review-graph) before and after changes with broad fanout.",
         "Invoke `csharp-reviewer` after C# changes, `database-reviewer` after EF Core/schema changes, and `code-architect` for structural checks.",
         "Stop when code and tests are written; suggest `b-test`."
