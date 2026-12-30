@@ -37,8 +37,8 @@ class GlobalInstallTests(unittest.TestCase):
         self.env = dict(os.environ)
         self.env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"))
         self.env.pop("CODEX_HOME", None)
-        self.env.pop("BUILD_MATE_BFLOW_SESSION_ID", None)
-        self.env.pop("BUILD_MATE_BFLOW_TURN_ID", None)
+        self.env.pop("BFLOW_SESSION_ID", None)
+        self.env.pop("BFLOW_TURN_ID", None)
 
     def command(self, *args, payload=None, cwd=None, check=True):
         proc = subprocess.run(

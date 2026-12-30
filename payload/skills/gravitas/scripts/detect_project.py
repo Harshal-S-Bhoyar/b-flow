@@ -48,7 +48,23 @@ def detect_language(root: Path) -> str:
                     return lang
             elif (root / marker).exists():
                 return lang
+    if any(root.glob("*.py")) or ((root / "tests").is_dir() and any((root / "tests").rglob("*.py"))):
+        return "python"
     return "unknown"
+
+
+def _fallback_validators(root: Path, language: str) -> dict:
+    validators = []
+    if language == "python":
+        if (root / "pytest.ini").exists() or (root / "conftest.py").exists():
+            validators.append({"id": "pytest", "kind": "test", "command": [sys.executable, "-m", "pytest", "-q"]})
+        elif (root / "tests").is_dir() and any((root / "tests").rglob("test*.py")):
+            validators.append({
+                "id": "unittest",
+                "kind": "test",
+                "command": [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+            })
+    return {"validators": validators, "ci": []}
 
 
 def count_source_files(root: Path, language: str) -> int:
@@ -89,7 +105,7 @@ def main():
     language = detect_language(root)
     source_count = count_source_files(root, language)
     has_tests = (root / "tests").exists() or (root / "test").exists() or (root / "spec").exists()
-    catalog = discover_validators(root) if _DISCOVERY else {"validators": [], "ci": []}
+    catalog = discover_validators(root) if _DISCOVERY else _fallback_validators(root, language)
     suggested_budget = suggest_budget(source_count, has_tests)
 
     result = {

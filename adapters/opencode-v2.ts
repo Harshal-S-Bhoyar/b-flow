@@ -34,8 +34,8 @@ export default Plugin.define({
         timeout: 15000,
         env: {
           ...process.env,
-          BUILD_MATE_BFLOW_SESSION_ID: e.sessionID || "",
-          BUILD_MATE_BFLOW_TURN_ID: e.messageID || "",
+          BFLOW_SESSION_ID: e.sessionID || "",
+          BFLOW_TURN_ID: e.messageID || "",
         },
       })
       if (result.error) throw new Error(`B-flow hook failed: ${result.error.message}`)
@@ -53,14 +53,30 @@ export default Plugin.define({
       }
     })
     const permissions = ctx.permission.hook("evaluate", (event) => {
-      const e = event as unknown as { action?: string; resources?: string[]; cwd?: string; workspace?: string; effect?: string; message?: string }
+      const e = event as unknown as {
+        action?: string
+        resources?: string[]
+        includes?: string[]
+        cwd?: string
+        workspace?: string
+        effect?: string
+        message?: string
+      }
       const names: Record<string, string> = { grep: "grep_search", bash: "run_command", shell: "run_command" }
       const name = names[String(e.action || "")]
       const resources = Array.isArray(e.resources) ? e.resources : []
       if (e.effect === "deny" || !name || resources.length === 0) return
       for (const resource of resources) {
-        if (!resource || resource === "*") continue
-        const translated = name === "run_command" ? { CommandLine: resource } : { SearchPath: resource }
+        if (!resource) continue
+        // ponytail: bare "*" bash probe is not an executable command; keep guarding grep "*".
+        if (resource === "*" && name === "run_command") continue
+        const translated =
+          name === "run_command"
+            ? { CommandLine: resource }
+            : {
+                SearchPath: resource,
+                ...(Array.isArray(e.includes) ? { Includes: e.includes } : {}),
+              }
         const result = spawnSync(python, [guard], {
           input: JSON.stringify({ workspace: e.cwd || e.workspace || directory, toolCall: { name, args: translated } }),
           encoding: "utf8",

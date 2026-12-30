@@ -14,7 +14,7 @@ python3 --version
 bun --version
 ```
 
-Use a Python 3.11+ executable for the commands below. The installer uses Python's standard library, so there is no `pip install` step for B-flow. This installation has been tested on macOS. Linux and Windows host integration has not yet been verified.
+Use a Python 3.11+ executable for the commands below. The installer uses Python's standard library, so there is no `pip install` step for B-flow. Host integration has been tested on macOS and Windows (`codex`, `opencode`, `antigravity`). Linux host integration has not yet been verified.
 
 ### 2. Clone and install
 
@@ -31,6 +31,14 @@ python3 install.py --host codex --host opencode
 ```
 
 Available host names are `codex`, `opencode`, and `antigravity`. The installer prints the runtime location, registration results, and any existing entries it preserved.
+
+Optional single-command flags:
+
+- By default (when `--home` is not used), `python3 install.py` checks framework CLI dependencies (`git`, `bash`, `bun >= 1.4.2`, `node`, `jq`, `ffmpeg`, `betterleaks`, `code-review-graph`, `graphify` via PyPI `graphifyy`), installs any missing ones, and upgrades any that fall below their required version without editing your permanent `PATH`. Python `< 3.11` cannot self-upgrade while running and prints the OS upgrade command instead.
+- `python3 install.py --no-tools` skips automatic CLI install/upgrade (useful for offline or config-only runs).
+- `python3 install.py --with-tools` forces CLI install/upgrade even when `--home` is set.
+- `python3 install.py --with-browser` also downloads or checks gstack Chromium during installation.
+- `python3 install.py --check` runs a read-only check of the installed runtime, host configs, gstack runtime, and CLI tool versions.
 
 ### Install or repair gstack separately
 
@@ -121,12 +129,11 @@ The installer registers Context7 for OAuth and registers the graph MCP when `cod
 After installation, reload OpenCode and run these commands from the project directory:
 
 ```sh
-opencode reload
-opencode api get /api/agent
-opencode api get /api/skill
+opencode api get /api/agent --param location="$PWD"
+opencode api get /api/skill --param location="$PWD"
 ```
 
-The lists should include `egm-design` and `b-flow`, respectively. If the server is starting, wait for it to finish loading and check again. Use the `api` command to connect through OpenCode rather than making an unauthenticated HTTP request. [OpenCode API documentation](https://opencode.ai/docs/build/api)
+The lists should include `egm-design` and `b-flow`, respectively (if you have an existing custom `b-flow` skill, the installer preserves it). Pass `--param location="$PWD"` on OpenCode v2 so the server queries your workspace instead of a default directory. If the server is starting, wait a few seconds for it to finish loading and check again. Use the `api` command to connect through OpenCode rather than making an unauthenticated HTTP request. [OpenCode API documentation](https://opencode.ai/docs/build/api)
 
 ## Verify on a disposable profile
 

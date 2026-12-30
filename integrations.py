@@ -98,7 +98,7 @@ def additions_for(existing, desired, extra_existing=None):
 
 def configure_codex(path, graph_command):
     previous = read_config(path)
-    contents = (previous or b"").decode("utf-8")
+    contents = (previous or b"").decode("utf-8-sig")
     config = tomllib.loads(contents)
     desired = {"context7": {"url": CONTEXT7_URL}}
     if graph_command:
@@ -110,9 +110,15 @@ def configure_codex(path, graph_command):
             lines.append(f"[mcp_servers.{name}]")
             lines.extend(f"{key} = {json.dumps(value)}" for key, value in definition.items())
             lines.append("")
-        updated = (contents + ("\n\n" if contents else "") + "\n".join(lines)).encode("utf-8")
-        tomllib.loads(updated.decode("utf-8"))
-        write_config(path, previous, updated)
+        updated_text = contents + ("\n\n" if contents else "") + "\n".join(lines)
+        try:
+            tomllib.loads(updated_text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(
+                "config.toml defines mcp_servers in a format that cannot be appended "
+                f"(e.g. inline table); add MCP entries manually ({exc})"
+            ) from None
+        write_config(path, previous, updated_text.encode("utf-8"))
     return results
 
 
@@ -202,7 +208,7 @@ def read_json(path):
     previous = read_config(path)
     if previous is None:
         return previous, {}
-    text = previous.decode("utf-8")
+    text = previous.decode("utf-8-sig")
     if path.suffix.lower() == ".jsonc":
         text = _strip_jsonc(text)
     try:
@@ -218,6 +224,7 @@ def update_json(path, previous, config, existing, desired, extra_existing=None):
     additions, results = additions_for(existing, desired, extra_existing=extra_existing)
     if additions:
         existing.update(additions)
+        # ponytail: stdlib json.dumps strips comments on .jsonc rewrite; only runs when adding missing keys.
         write_config(path, previous, (json.dumps(config, indent=2, allow_nan=False) + "\n").encode())
     return results
 

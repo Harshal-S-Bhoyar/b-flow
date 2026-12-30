@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -26,19 +27,33 @@ def main():
             raise ValueError("Hook payload must be a JSON object")
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"B-flow codex adapter error: {exc}", file=sys.stderr)
-        print("{}")
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": f"B-flow guard error (failing closed): {exc}",
+            }
+        }))
         return
 
     event = payload.get("hook_event_name")
     workspace = payload.get("cwd") or payload.get("workspace") or os.getcwd()
     if event == "PreToolUse":
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-        command = tool_input.get("command", "")
+        raw_cmd = tool_input.get("command")
+        if raw_cmd is None:
+            raw_cmd = tool_input.get("cmd", "")
+        if isinstance(raw_cmd, list):
+            parts = [str(part) for part in raw_cmd]
+            command = subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts)
+        else:
+            command = str(raw_cmd or "")
         guard = load_hook("git_commit_guard")
         reason = ""
         decision = "ask"
         if guard.inspect_command(command):
-            outcome, details = guard.scan_staged_for_secrets(workspace)
+            scan_dir = guard.extract_git_dir(command, workspace)
+            outcome, details = guard.scan_staged_for_secrets(scan_dir)
             if outcome == "leak":
                 decision = "deny"
                 reason = f"SECRET LEAK DETECTED BY BETTERLEAKS: Commit blocked.\n{details}"
@@ -67,8 +82,8 @@ def main():
         return
 
     env = os.environ.copy()
-    env["BUILD_MATE_BFLOW_SESSION_ID"] = str(payload.get("session_id") or "")
-    env["BUILD_MATE_BFLOW_TURN_ID"] = str(payload.get("turn_id") or "")
+    env["BFLOW_SESSION_ID"] = str(payload.get("session_id") or "")
+    env["BFLOW_TURN_ID"] = str(payload.get("turn_id") or "")
     runtime = Path(__file__).resolve().parent.parent / "runtime" / "bflow_hook.py"
     try:
         proc = subprocess.run(

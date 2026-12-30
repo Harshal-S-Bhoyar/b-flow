@@ -6,11 +6,15 @@ const usage = "usage: node snapshot.mjs <url of the screen> <out.html> [pass lab
 const args = process.argv.slice(2);
 const flag = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.split("=")[1];
 const [url, out, label] = args.filter((arg) => !arg.startsWith("--"));
-const width = flag("width") ?? "1440";
-const height = flag("height") ?? "810";
+const width = Number(flag("width") ?? "1440");
+const height = Number(flag("height") ?? "810");
 const scheme = args.includes("--dark") ? "dark" : args.includes("--light") ? "light" : "no-preference";
 if (!url || !out) {
   console.error(usage);
+  process.exit(1);
+}
+if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
+  console.error("Invalid --width or --height: must be positive integers.");
   process.exit(1);
 }
 
