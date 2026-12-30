@@ -42,8 +42,11 @@ def main():
     workspace = _extract_workspace(payload)
 
     guard = load("git_commit_guard")
-    if any(guard.inspect_command(item) for item in guard._command_candidates(payload)):
-        outcome, details = guard.scan_staged_for_secrets(workspace)
+    candidates = guard._command_candidates(payload)
+    matched_cmd = next((item for item in candidates if guard.inspect_command(item)), None)
+    if matched_cmd is not None:
+        scan_dir = guard.extract_git_dir(matched_cmd, workspace)
+        outcome, details = guard.scan_staged_for_secrets(scan_dir)
         if outcome == "leak":
             print(json.dumps({
                 "decision": "deny",
@@ -65,6 +68,11 @@ def main():
         if name == "run_command":
             print(json.dumps(search.check_run_command(args)))
             return
+        for item in candidates:
+            result = search.check_run_command({"CommandLine": item})
+            if result.get("decision") == "deny":
+                print(json.dumps(result))
+                return
     print(json.dumps({"decision": "allow"}))
 
 

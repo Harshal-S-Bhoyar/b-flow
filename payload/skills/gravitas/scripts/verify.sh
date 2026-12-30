@@ -31,13 +31,21 @@ log_warn() { echo -e "${YELLOW}⚠${NC} $1"; }
 # ============================================================
 
 detect_language() {
-  if [ -f "tsconfig.json" ] || [ -f "package.json" ]; then
+  if [ -f "tsconfig.json" ]; then
+    echo "typescript"
+    return
+  fi
+  if [ -f "package.json" ]; then
     if grep -q "vitest\|jest\|mocha" package.json 2>/dev/null; then
       echo "typescript"
       return
     fi
   fi
   if [ -f "pyproject.toml" ] || [ -f "setup.py" ] || [ -f "requirements.txt" ]; then
+    echo "python"
+    return
+  fi
+  if compgen -G "*.py" >/dev/null || { [ -d "tests" ] && find tests -name "*.py" -print -quit | grep -q .; }; then
     echo "python"
     return
   fi
@@ -203,7 +211,7 @@ verify_python() {
   fi
 
   # Tests
-  log_info "Step 3/3: Tests (pytest)"
+  log_info "Step 3/3: Tests (pytest / unittest)"
   if command -v pytest &>/dev/null; then
     PYTEST_ARGS=(-v --tb=short)
     [ "$COVERAGE" -eq 1 ] && PYTEST_ARGS+=(--cov)
@@ -213,6 +221,19 @@ verify_python() {
     else
       log_fail "Tests FAILED"
       echo "$output" | tail -30
+    fi
+  elif [ -d "tests" ]; then
+    PY_BIN="python3"
+    command -v "$PY_BIN" &>/dev/null || PY_BIN="python"
+    if command -v "$PY_BIN" &>/dev/null; then
+      if output=$("$PY_BIN" -m unittest discover -s tests -v 2>&1); then
+        log_pass "Tests: unittest passed"
+      else
+        log_fail "Tests FAILED"
+        echo "$output" | tail -30
+      fi
+    else
+      log_warn "pytest and python not found — skipping tests"
     fi
   else
     log_warn "pytest not found — skipping tests"
@@ -358,7 +379,11 @@ echo ""
 echo "Results: ${GREEN}${PASS} passed${NC}, ${RED}${FAIL} failed${NC}"
 echo ""
 
-if [ "$FAIL" -eq 0 ]; then
+if [ "$FAIL" -eq 0 ] && [ "$PASS" -eq 0 ]; then
+  echo -e "${RED}VERDICT: FAIL${NC} — no checks ran"
+  echo ""
+  exit 1
+elif [ "$FAIL" -eq 0 ]; then
   echo -e "${GREEN}VERDICT: PASS${NC}"
   echo ""
   exit 0

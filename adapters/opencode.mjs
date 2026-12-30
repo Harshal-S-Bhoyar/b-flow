@@ -39,8 +39,8 @@ export const BFlow = async ({ directory }) => ({
       timeout: 15000,
       env: {
         ...process.env,
-        BUILD_MATE_BFLOW_SESSION_ID: input.sessionID || "",
-        BUILD_MATE_BFLOW_TURN_ID: input.messageID || "",
+        BFLOW_SESSION_ID: input.sessionID || "",
+        BFLOW_TURN_ID: input.messageID || "",
       },
     })
     if (result.error) throw new Error(`B-flow hook failed: ${result.error.message}`)

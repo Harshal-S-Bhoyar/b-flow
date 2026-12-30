@@ -5,6 +5,7 @@ Discovers project-declared validators (see gravitas_verify) instead of
 assuming toolchains from language. Historical language->command chains are
 kept only as a labeled last-resort fallback when discovery finds nothing.
 """
+import importlib.util
 import json
 import subprocess
 import sys
@@ -39,6 +40,7 @@ def detect_language() -> str:
         ("typescript", "tsconfig.json"),
         ("python", "pyproject.toml"),
         ("python", "setup.py"),
+        ("python", "requirements.txt"),
         ("rust", "Cargo.toml"),
         ("go", "go.mod"),
         ("java", "pom.xml"),
@@ -54,6 +56,8 @@ def detect_language() -> str:
                 return lang
         elif (cwd / marker).exists():
             return lang
+    if any(cwd.glob("*.py")) or ((cwd / "tests").is_dir() and any((cwd / "tests").rglob("*.py"))):
+        return "python"
     return "unknown"
 
 
@@ -128,6 +132,9 @@ def main():
         if tests:
             command = " && ".join(" ".join(c) for c in [v["command"] for v in tests])
             provenance = "discovered: " + ", ".join(v["id"] for v in tests)
+        elif language == "python" and not importlib.util.find_spec("pytest") and (Path.cwd() / "tests").is_dir():
+            command = f'"{sys.executable}" -m unittest discover -s tests -v'
+            provenance = "fallback unittest runner (pytest not installed)"
         elif language in FALLBACK_CHAINS:
             command = FALLBACK_CHAINS[language]
             provenance = f"fallback chain for {language} (no project-declared validators found)"

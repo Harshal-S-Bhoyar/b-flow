@@ -22,16 +22,39 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 POWERSHELLS = {"powershell", "powershell.exe", "pwsh", "pwsh.exe"}
 CMD_SHELLS = {"cmd", "cmd.exe"}
 PYTHON_BINS = {"python", "python3", "python.exe", "python3.exe", "py", "py.exe"}
-WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "time", "builtin"}
+NODE_BINS = {"node", "node.exe"}
+BUN_BINS = {"bun", "bun.exe"}
+PERL_BINS = {"perl", "perl.exe"}
+RUBY_BINS = {"ruby", "ruby.exe"}
+DENO_BINS = {"deno", "deno.exe"}
+WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "time", "builtin", "xargs"}
 GIT_VALUE_OPTIONS = {
     "-C", "-c", "--git-dir", "--work-tree", "--namespace",
     "--exec-path", "--config-env", "--super-prefix",
 }
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-ALIAS_COMMIT = re.compile(r"^alias\.([A-Za-z0-9_-]+)=(?:!.*)?\bcommit(?!-graph)\b", re.IGNORECASE)
+ALIAS_COMMIT = re.compile(r"^alias\.([A-Za-z0-9_-]+)=[\"']?(?:!.*)?\bcommit(?!-graph)\b", re.IGNORECASE)
 PYTHON_COMMIT = re.compile(
     r"\b(?:subprocess|os\.system|os\.popen|Popen|run|call|check_output|check_call)\b[\s\S]*"
     r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
+    re.IGNORECASE,
+)
+NODE_COMMIT = re.compile(
+    r"\b(?:child_process|execSync|execFileSync|spawnSync|exec|spawn)\b[\s\S]*"
+    r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
+    re.IGNORECASE,
+)
+BUN_COMMIT = re.compile(
+    r"\b(?:Bun\.spawn(?:Sync)?|Bun\.\$|child_process|execSync|execFileSync|spawnSync|exec|spawn)\b[\s\S]*"
+    r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
+    re.IGNORECASE,
+)
+SCRIPT_COMMIT = re.compile(
+    r"\b(?:system|exec|qx|IO\.popen|Open3)\b[\s\S]*\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
+    re.IGNORECASE,
+)
+DENO_COMMIT = re.compile(
+    r"\b(?:Deno\.Command|Command)\b[\s\S]*\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b",
     re.IGNORECASE,
 )
 UNPARSABLE_COMMIT = re.compile(r"\bgit(?:\.exe)?\b[\s\S]*\bcommit(?!-graph)\b", re.IGNORECASE)
@@ -45,6 +68,9 @@ def _strip_quotes(token):
 
 
 def _token_has_substitution_commit(token):
+    # Single-quoted strings do not expand $(...) or backticks in POSIX/PowerShell.
+    if len(token) >= 2 and token[0] == "'" and token[-1] == "'":
+        return False
     for match in EMBEDDED_SUBSTITUTION.finditer(token):
         subcmd = match.group(1) if match.group(1) is not None else match.group(2)
         if _command_has_commit(subcmd):
@@ -77,6 +103,22 @@ def _command_has_commit(command):
     return _tokens_have_commit(tokens)
 
 
+def _join_unclosed_config(tokens, start_idx):
+    """Join tokens like ['alias.x="!git', 'commit"'] split inside an inner quote."""
+    parts = [_strip_quotes(tokens[start_idx])]
+    idx = start_idx + 1
+    first = parts[0]
+    quote = '"' if first.count('"') % 2 == 1 else ("'" if first.count("'") % 2 == 1 else None)
+    if quote:
+        while idx < len(tokens) and tokens[idx] not in SEPARATORS:
+            nxt = tokens[idx]
+            parts.append(nxt)
+            idx += 1
+            if quote in nxt:
+                break
+    return " ".join(parts), idx
+
+
 def _extract_command_tail(tokens, start_idx):
     parts = []
     j = start_idx
@@ -89,10 +131,29 @@ def _extract_command_tail(tokens, start_idx):
 def _tokens_have_commit(tokens):
     exe_suffixes = (".exe", ".cmd", ".bat", ".com", ".ps1")
     at_cmd_start = True
+    segment_start = 0
+    piped_from = []
     i = 0
     while i < len(tokens):
         raw_tok = tokens[i]
+        # PowerShell call operator: &(Get-Command git) commit -m x or & (Get-Command git) commit -m x
+        if at_cmd_start and raw_tok in {"&", "&("} and i + 1 < len(tokens):
+            start = i + 1 if raw_tok == "&(" else i + 2
+            if raw_tok == "&" and tokens[i + 1] != "(":
+                start = i + 1
+            close = next((k for k in range(start, len(tokens)) if tokens[k] == ")"), -1)
+            if close > start:
+                inner = " ".join(_strip_quotes(t) for t in tokens[start:close])
+                if re.search(r"^\s*(?:get-command|gcm)\s+git(?:\.exe)?\b", inner, re.IGNORECASE):
+                    after_paren = _extract_command_tail(tokens, close + 1)
+                    if _command_has_commit(f"git {after_paren}"):
+                        return True
         if raw_tok in SEPARATORS:
+            if raw_tok == "|":
+                piped_from = tokens[segment_start:i]
+            elif raw_tok != "&" or not at_cmd_start:
+                piped_from = []
+            segment_start = i + 1
             at_cmd_start = True
             i += 1
             continue
@@ -151,6 +212,55 @@ def _tokens_have_commit(tokens):
             i = j
             continue
 
+        if base in {"iex", "invoke-expression"}:
+            if i + 1 < len(tokens) and _command_has_commit(_extract_command_tail(tokens, i + 1)):
+                return True
+            if piped_from:
+                src = piped_from
+                if _strip_quotes(src[0]).lower() in {"echo", "printf", "write-output"}:
+                    src = src[1:]
+                piped_cmd = " ".join(_strip_quotes(t) for t in src)
+                if piped_cmd and _command_has_commit(piped_cmd):
+                    return True
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in {"start-process", "saps", "start"}:
+            tail = _extract_command_tail(tokens, i + 1)
+            if re.search(r"\bgit(?:\.exe)?\b", tail, re.IGNORECASE) and re.search(r"\bcommit(?!-graph)\b", tail, re.IGNORECASE):
+                return True
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base == "find":
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j]).lower()
+                if option in {"-exec", "-execdir"} and j + 1 < len(tokens):
+                    if _tokens_have_commit(tokens[j + 1:]):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i = j + 1
+            continue
+
+        if base == "xargs":
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option in {"-I", "-n", "-P", "-d", "-E", "-s", "-L", "-a", "--arg-file"} and j + 1 < len(tokens):
+                    j += 2
+                    continue
+                if option.startswith("-"):
+                    j += 1
+                    continue
+                break
+            i = j
+            continue
+
         if base in WRAPPERS:
             i += 1
             continue
@@ -185,7 +295,7 @@ def _tokens_have_commit(tokens):
             j = i + 1
             while j < len(tokens) and tokens[j] not in SEPARATORS:
                 option = _strip_quotes(tokens[j])
-                is_shell_c = base != "eval" and option.startswith("-") and option.endswith("c")
+                is_shell_c = base != "eval" and option.startswith("-") and not option.startswith("--") and "c" in option[1:]
                 if is_shell_c and j + 1 < len(tokens):
                     if _command_has_commit(_strip_quotes(tokens[j + 1])):
                         return True
@@ -212,6 +322,59 @@ def _tokens_have_commit(tokens):
             i += 1
             continue
 
+        if base in NODE_BINS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option in {"-e", "--eval"} and j + 1 < len(tokens):
+                    code = _strip_quotes(tokens[j + 1])
+                    if NODE_COMMIT.search(code):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in BUN_BINS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option in {"-e", "--eval"} and j + 1 < len(tokens):
+                    if BUN_COMMIT.search(_strip_quotes(tokens[j + 1])):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in PERL_BINS or base in RUBY_BINS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option == "-e" and j + 1 < len(tokens):
+                    if SCRIPT_COMMIT.search(_strip_quotes(tokens[j + 1])):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
+
+        if base in DENO_BINS:
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SEPARATORS:
+                option = _strip_quotes(tokens[j])
+                if option in {"eval", "-e"} and j + 1 < len(tokens):
+                    if DENO_COMMIT.search(_strip_quotes(tokens[j + 1])):
+                        return True
+                    break
+                j += 1
+            at_cmd_start = False
+            i += 1
+            continue
+
         if base in {"git", "git.exe"}:
             aliases = set()
             j = i + 1
@@ -219,17 +382,18 @@ def _tokens_have_commit(tokens):
                 argument = _strip_quotes(tokens[j])
                 if argument.startswith("-"):
                     if argument in {"-c", "--config-env"} and j + 1 < len(tokens):
-                        cfg = _strip_quotes(tokens[j + 1])
+                        cfg, next_j = _join_unclosed_config(tokens, j + 1)
                         match = ALIAS_COMMIT.match(cfg)
                         if match:
                             aliases.add(match.group(1).lower())
-                        j += 2
+                        j = next_j
                         continue
                     if argument.startswith("-c") and len(argument) > 2:
-                        match = ALIAS_COMMIT.match(argument[2:])
+                        cfg, next_j = _join_unclosed_config([argument[2:], *tokens[j + 1:]], 0)
+                        match = ALIAS_COMMIT.match(cfg)
                         if match:
                             aliases.add(match.group(1).lower())
-                        j += 1
+                        j += next_j
                         continue
                     if argument in GIT_VALUE_OPTIONS:
                         j += 2
@@ -306,6 +470,102 @@ def _command_candidates(payload):
     return [c for c in candidates if isinstance(c, str) and c]
 
 
+def _resolve_dir(target, base_dir):
+    candidate = target if os.path.isabs(target) else os.path.join(base_dir, target)
+    return os.path.normpath(candidate) if os.path.isdir(candidate) else candidate
+
+
+def extract_git_dir(command_str, default_cwd=None):
+    """Return target repo path for the git commit invocation (`cd`, `-C`, `--work-tree`, `--git-dir`)."""
+    fallback = default_cwd or os.getcwd()
+    if not command_str or not isinstance(command_str, str):
+        return fallback
+    try:
+        tokens = _split(command_str)
+    except ValueError:
+        return fallback
+
+    # Split into sequential command segments so unrelated git commands do not override commit cwd.
+    segments = []
+    cur = []
+    for tok in tokens:
+        if tok in SEPARATORS:
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(cur)
+
+    current_dir = fallback
+    last_git_dir = None
+    for seg in segments:
+        first = os.path.basename(_strip_quotes(seg[0]).replace("\\", "/")).lower()
+        if first in {"cd", "set-location", "pushd"} and len(seg) >= 2:
+            dest = _strip_quotes(seg[1])
+            if dest and dest != "-":
+                current_dir = _resolve_dir(dest, current_dir)
+            continue
+        if first not in {"git", "git.exe"}:
+            continue
+
+        inv_dir = current_dir
+        aliases = set()
+        is_commit = False
+        j = 1
+        while j < len(seg):
+            arg = _strip_quotes(seg[j])
+            target = None
+            if arg == "-C" and j + 1 < len(seg):
+                target = _strip_quotes(seg[j + 1])
+                j += 2
+            elif arg.startswith("-C") and len(arg) > 2:
+                target = arg[2:]
+                j += 1
+            elif arg == "--work-tree" and j + 1 < len(seg):
+                target = _strip_quotes(seg[j + 1])
+                j += 2
+            elif arg.startswith("--work-tree="):
+                target = arg.split("=", 1)[1]
+                j += 1
+            elif arg == "--git-dir" and j + 1 < len(seg):
+                git_dir = _strip_quotes(seg[j + 1])
+                resolved = _resolve_dir(git_dir, inv_dir)
+                inv_dir = os.path.dirname(resolved) if os.path.basename(resolved) == ".git" else resolved
+                j += 2
+            elif arg.startswith("--git-dir="):
+                git_dir = arg.split("=", 1)[1]
+                resolved = _resolve_dir(git_dir, inv_dir)
+                inv_dir = os.path.dirname(resolved) if os.path.basename(resolved) == ".git" else resolved
+                j += 1
+            elif arg in {"-c", "--config-env"} and j + 1 < len(seg):
+                cfg, next_j = _join_unclosed_config(seg, j + 1)
+                match = ALIAS_COMMIT.match(cfg)
+                if match:
+                    aliases.add(match.group(1).lower())
+                j = next_j
+            elif arg.startswith("-c") and len(arg) > 2:
+                cfg, next_j = _join_unclosed_config([arg[2:], *seg[j + 1:]], 0)
+                match = ALIAS_COMMIT.match(cfg)
+                if match:
+                    aliases.add(match.group(1).lower())
+                j += next_j
+            elif arg.startswith("-"):
+                j += 2 if arg in GIT_VALUE_OPTIONS else 1
+            else:
+                is_commit = _is_commit_subcommand(arg) or arg.lower() in aliases
+                break
+            if target:
+                inv_dir = _resolve_dir(target, inv_dir)
+
+        last_git_dir = inv_dir
+        if is_commit:
+            return inv_dir
+
+    return last_git_dir if (last_git_dir and len(segments) == 1) else current_dir
+
+
 def scan_staged_for_secrets(cwd=None):
     """
     Scans git staged changes for sensitive credentials and secrets using betterleaks.
@@ -345,6 +605,8 @@ def scan_staged_for_secrets(cwd=None):
             cwd=target_dir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         if proc.returncode != 0:
@@ -403,7 +665,10 @@ def main():
 
     if blocked:
         # Pre-flight security scan: Check staged files for secrets with betterleaks
-        outcome, leak_details = scan_staged_for_secrets(_workspace_from_payload(payload))
+        ws = _workspace_from_payload(payload)
+        matched_cmd = next((c for c in _command_candidates(payload) if inspect_command(c)), "")
+        scan_dir = extract_git_dir(matched_cmd, ws)
+        outcome, leak_details = scan_staged_for_secrets(scan_dir)
         if outcome == "leak":
             leak_reason = (
                 "🚨 SECRET LEAK DETECTED BY BETTERLEAKS: Staged changes contain sensitive credentials or secrets.\n"

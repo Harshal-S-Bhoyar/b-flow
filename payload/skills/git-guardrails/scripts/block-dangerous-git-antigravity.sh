@@ -32,25 +32,29 @@ if [ -z "$COMMAND" ] || [ "$COMMAND" = "null" ]; then
   exit 0
 fi
 
-# Anchor to command start or shell separators so echo/printf arguments do not match.
-GIT_PREFIX='(^|[;&|[:space:]])git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+--[a-z-]+(=[^[:space:]]+)?)*[[:space:]]+'
 # Skip literal printer lines that never contain command separators.
 if printf '%s' "$COMMAND" | grep -qE '^[[:space:]]*(echo|printf)[[:space:]]' && ! printf '%s' "$COMMAND" | grep -qE '[;&|`]|[$]\('; then
   echo '{"decision":"allow"}'
   exit 0
 fi
 
+# Match plain git, full-path git/git.exe, quoted/unquoted options, and nested shell strings.
+ARG='("[^"]*"|'\''[^'\'']*'\''|[^[:space:]"'\'']+)'
+GIT_OPT="(-[Cc][[:space:]]*${ARG}|--[a-z-]+([[:space:]]+${ARG}|=${ARG})?)"
+GIT_PREFIX="(^|[;&|[:space:]\"'\`])([^[:space:];&|\"'\`]*[/\\\\])?git(\\.exe)?([[:space:]]+${GIT_OPT})*[[:space:]]+"
+END='($|[[:space:]"'\''`;|&])'
+
 # Explicit human-readable destructive git patterns.
 DANGEROUS_PATTERNS=(
-  "${GIT_PREFIX}push([[:space:]]|$)"
-  "${GIT_PREFIX}reset --hard([[:space:]]|$)"
-  "${GIT_PREFIX}reset --merge([[:space:]]|$)"
+  "${GIT_PREFIX}push${END}"
+  "${GIT_PREFIX}reset[[:space:]]+--hard${END}"
+  "${GIT_PREFIX}reset[[:space:]]+--merge${END}"
   "${GIT_PREFIX}clean[[:space:]]+-[a-zA-Z]*f"
-  "${GIT_PREFIX}branch[[:space:]]+-D([[:space:]]|$)"
-  "${GIT_PREFIX}checkout[[:space:]]+\.($|[[:space:]])"
-  "${GIT_PREFIX}restore[[:space:]]+\.($|[[:space:]])"
-  "${GIT_PREFIX}stash drop([[:space:]]|$)"
-  "${GIT_PREFIX}stash clear([[:space:]]|$)"
+  "${GIT_PREFIX}branch[[:space:]]+-D${END}"
+  "${GIT_PREFIX}checkout[[:space:]]+(--[[:space:]]+)?\\.${END}"
+  "${GIT_PREFIX}restore[[:space:]]+((--worktree|--staged|-W|-S|--source=[^[:space:]]+)[[:space:]]+)*(--[[:space:]]+)?\\.${END}"
+  "${GIT_PREFIX}stash[[:space:]]+drop${END}"
+  "${GIT_PREFIX}stash[[:space:]]+clear${END}"
 )
 
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do

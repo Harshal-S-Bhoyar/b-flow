@@ -2,12 +2,14 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 
 REVISION = "098b986fa10f26f13cadeae7156e3aebac7c6a06"
 URL = "https://github.com/garrytan/gstack.git"
+MIN_BUN_VERSION = (1, 4, 2)
 HOST_MAP = {"codex": "codex", "opencode": "opencode", "antigravity": "agy"}
 WINDOWS_ENV_KEYS = (
     "PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "APPDATA", "LOCALAPPDATA",
@@ -83,6 +85,21 @@ def _find_bash() -> str | None:
     return None
 
 
+def _parse_version(text: str) -> tuple[int, ...] | None:
+    match = re.search(r"v?(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups("0"))
+
+
+def _get_bun_version(bun_bin: str) -> tuple[int, ...] | None:
+    try:
+        proc = subprocess.run([bun_bin, "--version"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _parse_version(proc.stdout or proc.stderr)
+
+
 def _prepend_tool_dirs(env: dict[str, str], *tool_paths: str) -> None:
     extra = []
     for tool in tool_paths:
@@ -116,6 +133,11 @@ def install(home: Path, hosts: list[str]) -> Path:
     bash_bin = _find_bash()
     if not git_bin or not bun_bin or not bash_bin:
         raise ValueError("gstack requires Git, Bun >= 1.4.2, and Bash")
+    bun_version = _get_bun_version(bun_bin)
+    if bun_version is None or bun_version < MIN_BUN_VERSION:
+        found = ".".join(map(str, bun_version)) if bun_version else "unknown"
+        req = ".".join(map(str, MIN_BUN_VERSION))
+        raise ValueError(f"gstack requires Bun >= {req}, found {found} ({bun_bin})")
     # Isolate the upstream setup's generated host configuration from real user settings.
     with tempfile.TemporaryDirectory(prefix="bflow-gstack-") as directory:
         profile = Path(directory)

@@ -17,6 +17,8 @@ class RuntimeTests(unittest.TestCase):
         self.home.mkdir()
 
     def fake_command(self, args, **kwargs):
+        if len(args) >= 2 and args[1] == '--version':
+            return subprocess.CompletedProcess(args, 0, '1.4.2\n', '')
         if len(args) >= 2 and args[1] == 'init':
             Path(args[2]).mkdir(parents=True)
         if len(args) >= 2 and args[1] == 'rev-parse':

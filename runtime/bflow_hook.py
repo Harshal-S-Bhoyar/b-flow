@@ -341,8 +341,8 @@ def build_status_message(state, workspace=None):
 
 def _activate(step, workspace, phase=None, frontend=False):
     state = load_state(workspace)
-    session = os.environ.get("BUILD_MATE_BFLOW_SESSION_ID", "")
-    turn = os.environ.get("BUILD_MATE_BFLOW_TURN_ID", "")
+    session = os.environ.get("BFLOW_SESSION_ID", "")
+    turn = os.environ.get("BFLOW_TURN_ID", "")
     turn_key = f"{session}:{turn}" if turn else ""
     if turn_key and state and state.get("_codex_turn") == turn_key and state.get("currentStep") == step:
         return build_injection(step, workspace, state, frontend)
